@@ -607,7 +607,8 @@ def test_another_check_can_stop_a_text(three, tmp_path):
     before = three.files()
     assert 'refused it: prices are private' in three.run(three.web, 'tell', 'shop', 'News', '--text', PLAN, env=env, code=3)
     assert 'refused it' in three.run(three.web, '--publish', 'tell', 'shop', 'News', '--text', PLAN, env=env, code=3)
-    assert 'cannot be run' in three.run(three.web, 'tell', 'shop', 'News', env={'COORDINATOR_CHECK': 'no-such-check'}, code=1)
+    for wrong in ('no-such-check', ' ', '"no-such-check'):
+        assert 'cannot be run' in three.run(three.web, 'tell', 'shop', 'News', env={'COORDINATOR_CHECK': wrong}, code=1)
     assert three.files() == before
     three.run(three.web, 'tell', 'shop', 'News', '--text', 'All is well.', env=env)
 

@@ -801,8 +801,9 @@ def leaves(board, *texts, agreed=None):
     command = os.environ.get('COORDINATOR_CHECK')
     for t in texts if command else ():
         try:
-            r = subprocess.run(shlex.split(command, posix=os.name != 'nt'), input=t.encode(), capture_output=True, check=False)
-        except OSError as e:
+            r = subprocess.run(command if os.name == 'nt' else shlex.split(command),  # on Windows a program splits its own line
+                               input=t.encode(), capture_output=True, check=False)
+        except (OSError, ValueError, IndexError) as e:
             raise Failed('Nothing was sent, because COORDINATOR_CHECK cannot be run: %s' % e)
         if r.returncode != 0:
             raise Refused('Nothing was sent, because COORDINATOR_CHECK refused it: %s' % line(
