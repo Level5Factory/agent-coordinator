@@ -56,6 +56,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -76,7 +77,7 @@ WAIT = 100                         # seconds until a board counts as out of reac
 RUN = 8                            # so many words in a row that are also in a private place count as copied from it
 SHORT = 5                          # a message on another board with fewer words than this is no sign of anything
 LARGEST = 5_000_000                # larger files are not compared
-TERMS = 'private-terms.txt'        # a file with words that must not leave, one on each line, in any private repository nearby
+TERMS = 'private-terms.txt'        # a file with what must not leave, one term on each line, in any private repository nearby
 # Where a git host tells everybody whether a repository is public.  It answers 404 when it is not, or does not exist.
 HOSTS = {
     'github.com': ('https://api.github.com/repos/%s', lambda r: r['private'] is False),
@@ -637,7 +638,8 @@ def private_in(here, board, texts):
         w = tokens(t)
         for i in range(len(w) - RUN + 1):
             runs.setdefault(tuple(w[i:i + RUN]), set()).add(t)
-    heads, (near, shut), plain = {r[0] for r in runs}, around(here), {t: ' '.join(bare(t).split()) for t in texts}
+    heads, (near, shut), plain = {r[0] for r in runs}, around(here), {
+        t: '\n'.join((bare(u), ' '.join(bare(u).split()))) for t in texts for u in [unicodedata.normalize('NFC', t)]}
     if shut:
         raise Failed('What is private here is not known, because git does not open %s: %s' % shut[0])
     listed = {p.get('repository') for p in board.projects.values() if p.get('public') == 'yes'}
@@ -658,10 +660,10 @@ def private_in(here, board, texts):
         words = [] if known.startswith('local/') else [known.partition('/')[2]]
         words += [name] if name != BRANCH and (len(name) > 9 or re.search(r'[^a-z]', name)) else []  # a short plain word is no sign
         files = git('ls-files', '-z', '-c', '-o', '--exclude-standard', folder=folder).stdout.decode('utf-8', 'replace').split('\0')
-        signs = [r'(?<![\w-])%s(?![\w-])' % re.escape(w) for w in words] + [
-            r'(?<!\w)%s(?!\w)' % re.escape(t) for t in (terms(os.path.join(folder, TERMS)) if TERMS in files else ())]
+        signs = [r'(?<![\w-])%s(?![\w-])' % re.escape(w) for w in words] + (
+            terms(os.path.join(folder, TERMS)) if TERMS in files else [])
         hits += [(t, 'it names %s, or holds one of its private terms' % why) for t in texts
-                 if any(re.search(s, plain[t], re.I) for s in signs)]
+                 if any(re.search(s, plain[t], re.I | re.M) for s in signs)]
         for path in filter(None, files if runs else ()):
             full = os.path.join(folder, path)
             try:
@@ -678,16 +680,36 @@ def private_in(here, board, texts):
 
 
 def terms(path):
-    """The private terms in a file, one on each line.  If it cannot be read, that must stop everything: they would pass unseen."""
+    """Patterns for the private terms in a file, one on each line.  If it cannot be read, that must stop everything: they would pass unseen.
+
+    `Blue Heron` is also blue-heron and BlueHeron, but no part of a longer word.  A line that begins with `re:` is a pattern itself.
+    Those with `zone:`, `author:` and `private:` are for a check of commits that can use the same file.
+    """
+    out = []
     try:
         with open(path, 'rb') as f:
             data = f.read()
         text = data.decode('utf-16' if data[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig')
         if '\0' in text:
             raise ValueError('it is no plain text')
+        for n, t in enumerate(unicodedata.normalize('NFC', text).splitlines(), 1):
+            kind, colon, rest = t.strip().partition(':')
+            if not t.strip() or t.strip()[0] == '#' or colon and kind.lower() in ('zone', 'author', 'private'):
+                continue
+            if re.search(r'\s#', t.strip()):
+                raise ValueError('line %d has a comment at its end' % n)
+            if not (colon and kind.lower() == 're'):
+                w = t.split()
+                rest = '(?<![^\\W_])' * w[0][0].isalnum() + r'[\W_]*'.join(map(re.escape, w)) + '(?![^\\W_])' * w[-1][-1].isalnum()
+            try:
+                out.append(re.compile(rest.strip()).pattern)
+            except re.error:
+                out.append('')
+            if not out[-1]:
+                raise ValueError('line %d is not a pattern' % n)
     except (OSError, ValueError) as e:
         raise Failed('What is private here is not known, because %s cannot be read: %s' % (path, getattr(e, 'strerror', None) or e))
-    return [' '.join(t.split()) for t in text.splitlines() if t.strip() and not t.startswith('#')]
+    return out
 
 
 def tokens(text):

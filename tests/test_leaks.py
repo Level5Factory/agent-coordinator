@@ -241,6 +241,18 @@ def test_private_terms_are_found_however_they_are_written(mixed):
     assert 'Nothing was sent. What is private here is not known' in mixed.run(mixed.web, *fine, '--text', 'One more', code=1)
 
 
+def test_a_list_of_private_terms_can_hold_patterns(mixed):
+    path = mixed.vault / c.TERMS
+    mixed.file(mixed.vault, c.TERMS, '# ours\nBlue Heron\nre:\\bhx-\\d+\nre:^tea: \nCaf\u00e9 Nine\nzone:+0000\nauthor:.*@acme\\.example\nprivate:acme/x\n')
+    for text in ('See HX-12', 'A BlueHeron', 'blue_heron again', 'First\nTea: now', 'At Cafe\u0301 nine'):
+        assert 'holds one of its private terms' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3), text
+    mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', 'Two blue herons, hx-a, green tea: 2 cups, private: no, zone:+0000')
+    for wrong, why in (('re:(', 'line 2 is not a pattern'), ('re:', 'line 2 is not a pattern'), ('Heron # a bird', 'line 2 has a comment')):
+        path.write_text('Teacup\n%s\n' % wrong)
+        said = mixed.run(mixed.web, 'tell', 'shop', 'Hello', code=1)
+        assert why in said and 'Teacup' not in said and 'bird' not in said
+
+
 def test_every_checkout_of_a_private_repository_counts(mixed):
     mixed.file(mixed.world.clone('vault', 'vault2'), 'plan.md', PLAN)
     for text in (PLAN, PLAN.replace(' ', '_'), PLAN.replace(' ', '* _')):

@@ -24,7 +24,7 @@ It checks each new text on the sender's computer, before anything leaves it.
 - **A public project's texts are compared with what is private around it**, because one agent often has several repositories at hand. A text is stopped if it
   - names a private repository that lies next to this one,
   - links to a repository on GitHub, GitLab or Bitbucket, or names one as `owner/name` for an owner of the repositories here, and neither its host nor the board says that it is public,
-  - holds a term from a file `private-terms.txt` in such a repository (one term on each line),
+  - holds a term from a file `private-terms.txt` in such a repository. Each line is one term: `Blue Heron` is also found as `blue-heron` and `BlueHeron`, but not inside a longer word. A line that begins with `re:` is a regular expression,
   - holds eight words in a row from any file there.
 
   If one of these repositories or its list of terms cannot be read, nothing is sent, because nobody would know what was missed.
