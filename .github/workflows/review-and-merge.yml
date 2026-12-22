@@ -26,7 +26,12 @@ jobs:
         lint: checks / lint
         secrets: checks / secrets
         security: checks / security
-      by-hand: pyproject.toml
+      # these can hold settings of the checks; the shared workflow already holds back ruff.toml, mypy.ini and the like
+      by-hand: |
+        pyproject.toml
+        pytest.ini
+        tox.ini
+        setup.cfg
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
