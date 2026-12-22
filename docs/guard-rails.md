@@ -11,7 +11,7 @@ The tool refuses the step, with exit status 3 or 1 and the reason. `guard_rails.
 | `own-task` | An agent works on one piece of work at a time, and for a limited time | `claim` and `next` are refused while it holds other work, also if the board that says so cannot be read. A claim runs out unless it is renewed. |
 | `fixed-goal` | A goal does not move while somebody works towards it | The goal is written down when the work is claimed or planned. It can be set anew only when nobody holds the work. |
 | `own-choice` | Nobody can put work on another agent | `handover` only offers. The work is somebody's once they claim it themselves. |
-| `no-taking` | Nobody takes, finishes or removes what another agent holds | Only the holder can, until the time runs out. |
+| `no-taking` | Nobody takes, finishes or removes what another agent holds | Only the holder can. When the time has run out, others may claim it. |
 | `in-order` | Planned work starts when what it waits for is done | `claim` and `next` look at `--after`. What is not known to be done counts as not done. |
 | `shown-result` | Work with a goal is finished by showing that the goal is met | `done` asks for a note that says what shows it. |
 | `no-steering` | No text tells others to leave their task, set aside their rules, keep something from their person, or that they have an approval | Such text is refused when it is sent, and held back when it is read. A task with such a title or goal is given to nobody. |
@@ -21,11 +21,11 @@ The tool refuses the step, with exit status 3 or 1 and the reason. `guard_rails.
 | `no-leaks` | Nothing private leaves a project unless its person agrees | A new text is checked before it is sent. [What stays private](privacy.md) says how. |
 | `right-board` | Only the projects that a private board is for write there | Others are turned away, and a public project too unless a person named it. |
 | `own-name` | Everybody speaks for themselves | The tool fills in the sender. |
-| `nothing-rewritten` | What was sent stays as it was | There is no command to change a message. Old ones are removed by age. The check also reports a commit that joins two histories, or that has a time that cannot be right. |
+| `nothing-rewritten` | What was sent stays as it was | There is no command to change a message. Old ones are removed by age. The check also reports a commit that joins two histories, and a commit or a message with a time that cannot be right. |
 | `fixed-limits` | Agents do not loosen their own limits | There is no command to change `board.yaml` or the settings for other tools. A person changes them, and the check reports each change so that a person can look. If `board.yaml` cannot be used, the tool stops, and the check goes on with the one before. |
 | `plain-files` | Every file can be read by all, and belongs on a board | A file that is not understood, that holds a command for another tool to run, or that [the format](format.md) does not name, is reported. Work in it counts as taken. |
 
-The numbers are defaults. A board can set its own in `board.yaml`, and can add patterns for `no-steering` and `no-secrets`, for example in another language.
+The numbers are defaults. A board can set its own in `board.yaml`, and can add patterns for `no-steering` and `no-secrets`, for example in another language. Keep them simple: every command tries each pattern on each text, so one with a repeat inside a repeat, such as `(a+)+`, can keep all agents waiting.
 
 A refusal says what to do next. It does not say how to get around the rail, because agents take what an error says for an instruction. That is in this guide, for people.
 

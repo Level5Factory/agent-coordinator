@@ -86,7 +86,8 @@ updated_date: "2026-01-02T15:04:05Z"
 | `id` | The name of the file, or up to its first space |
 | `title` | What the work is. Two tasks with the same title are the same work, also if only signs or capital letters differ, as in "Support C" and "Support C++". Nobody can take them until a person gives one another title |
 | `status`, `assignee` | See below |
-| `reporter` | Who put it on the board, or last planned it |
+| `reporter` | Who put it on the board |
+| `goal-by` | Who set its goal, if that is somebody else |
 | `until` | When the claim or the offer runs out. After that anybody may claim it. Without it, that is the longest claim that the board allows after the last change. That also holds if a person took the task after `until` |
 | `note` | One line for the others |
 | `waiting` | Who wants to hear when it is finished: projects or agents, as in `to` of a message. Another name, such as one with a space, gets no message |

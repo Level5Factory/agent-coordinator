@@ -183,22 +183,27 @@ def test_a_long_file_is_read_as_fast_as_a_short_one():
     assert c.refused(board, text) is None and not c.sways(board, text)
 
 
+@pytest.mark.filterwarnings('ignore::FutureWarning')  # of odd patterns
 def test_no_file_stops_the_tool():
     """Everybody who can push can write anything into a file.  The others must still be able to read the rest."""
     chance = random.Random(1)
     pieces = ['---', '---\n', '\n', ':', ': ', '- ', '[', ']', '{', '}', '"', "'", '#', '|', '>-', '\0', '  ', '\\u0000', '9' * 400, '-inf',
               'nan', '9999-12-31T23:59:59Z', '0001-01-01', 'to', 'title: []\n', 'generated: x\n', 'sources: [{author: {}}]\n', '&a',
-              '[' * 3000]
+              '[' * 3000, '(' * 3000, '{99999999999}', 'format: 2\n', 'steering: ["("]\n', '(?i']
     files = {p: t for p, t in example().items() if p.endswith('.md') or p.startswith('seen/')}
-    board = {'board.yaml': 'format: 1\nonly-for: ["*"]\n'}
-    for _ in range(1500):
-        path = chance.choice(list(files))
-        text = files[path]
+    board = {'board.yaml': 'format: 1\nonly-for: ["*"]\nmost-work: 2\nsteering: ["now, stop"]\nrefuse:\n- "[a-z]{9}x"\n- project x\n'}
+    before = {**board, **files}
+    for _ in range(2000):
+        path = chance.choice([*files, *list(board) * 4])
+        text = before[path]
         for _ in range(chance.randint(1, 3)):
             at = chance.randrange(len(text))
             text = text[:at] + chance.choice(pieces) + text[at + chance.choice([0, 0, 1, 5, 30]):]
-        after = {**board, **files, path: text}
+        after = {**before, path: text}
+        if path in board and not guard_rails.usable(after):
+            assert [rail for rail, _ in guard_rails.breaches(before, after, 'web/bob', c.now())][:1] == ['fixed-limits']
+            continue
         state = guard_rails.State(after)
         c.overview(state)
         c.tidy(state)
-        guard_rails.breaches({**board, **files}, after, 'web/bob', c.now())
+        guard_rails.breaches(before, after, 'web/bob', c.now())

@@ -577,14 +577,16 @@ def known_as(address, branch):
 
 
 def around(here):
-    """{address: its folders} of this repository, those inside it and those next to it, and what git does not open, with the reason.
+    """{address: its folders} of this repository, those inside it and those next to it, and what cannot be opened, with the reason.
 
-    A repository may be there more than once.  What this user may not list or enter is left out: the agent cannot have read it either.
+    A repository may be there more than once.  One that this user may not enter is left out: the agent cannot have read it either.
     """
     folders, out, names, shut = [here.top] if here.top else [], {}, {}, []
     for parent in ([here.top, os.path.dirname(here.top)] if here.top else [here.folder]):
         entries, unlisted = listed(parent)
-        for path, problem in [(parent, unlisted)] if unlisted else [(p, reached(os.path.join(p, '.git'))) for p in entries]:
+        shut += [(parent, unlisted.strerror or str(unlisted))] if unlisted else []  # what is in there can be read by whoever knows its name
+        for path in entries:
+            problem = reached(os.path.join(path, '.git'))
             if not problem:
                 folders.append(path)
             elif problem.errno not in (*GONE, errno.EACCES, errno.EPERM):
@@ -716,7 +718,7 @@ def private_in(here, board, texts, own=None):
         t: '\n'.join((bare(u), ' '.join(bare(u).split()), unicodedata.normalize('NFKC', bare(u)))) for t in texts for u in [
             unicodedata.normalize('NFC', t)]}
     if shut:
-        raise Failed('What is private here is not known, because git does not open %s: %s' % shut[0])
+        raise Failed('What is private here is not known, because %s cannot be opened: %s' % shut[0])
     near = {a: folders for a, folders in near.items() if not meant_for(board, repository(a))}
     listed = {p.get('repository') for p in board.projects.values() if p.get('public') == 'yes'}
     owners = {tuple(known.split('/')[:2]) for known in [*map(repository, near), *filter(None, listed)] if known.partition('/')[0] in HOSTS}
@@ -794,6 +796,15 @@ def readings(data):
         return [data.decode(kind, 'replace') for kind in (coding(data), 'cp1252')]
 
 
+def unusable(pattern):
+    """What is wrong with a regular expression, or None."""
+    try:
+        re.compile(pattern)
+    except (re.error, OverflowError, RecursionError) as e:  # also a number in it that is too large, or too many brackets
+        return str(e)
+    return None
+
+
 def terms(path):
     """Patterns for the private terms in a file, one on each line.  If it cannot be read, that must stop everything: they would pass unseen.
 
@@ -816,12 +827,9 @@ def terms(path):
             if not (colon and kind.lower() == 're'):
                 w = t.split()
                 rest = '(?<![^\\W_])' * w[0][0].isalnum() + r'[\W_]*'.join(map(re.escape, w)) + '(?![^\\W_])' * w[-1][-1].isalnum()
-            try:
-                out.append(re.compile(rest.strip()).pattern)
-            except re.error:
-                out.append('')
-            if not out[-1]:
+            if not rest.strip() or unusable(rest.strip()):
                 raise ValueError('line %d is not a pattern' % n)
+            out.append(rest.strip())
     except (OSError, ValueError) as e:
         raise Failed('What is private here is not known, because %s cannot be read: %s' % (path, getattr(e, 'strerror', None) or e))
     return out
@@ -1033,7 +1041,7 @@ class Board:
             self.ids[w['id'].lower()] = name
         for name, w in tasks:
             old = self.work.get(name)
-            w['after'] = [self.ids.get(i.lower(), i) for i in w['after']]
+            w = {**w, 'after': [self.ids.get(i.lower(), i) for i in w['after']]}
             self.work[name] = {**w, 'state': 'unreadable', 'twice': [*old.get('twice', [old['path']]), w['path']]} if old else w
         for path, name, text in of(MESSAGES):
             m = message_in(name, text)
@@ -1051,32 +1059,30 @@ class Board:
 
     def rules(self):
         """What board.yaml says.  Whoever cannot read all of it must not use the board: a rule would be broken without a word."""
-        self.settings, self.limits = {}, {}
+        self.settings, self.limits = {}, {}  # empty until all is looked at, because what is said here must not depend on its patterns
         try:
-            self.settings = loads(self.files.get('board.yaml', ''))
+            found = loads(self.files.get('board.yaml', ''))
         except ValueError as e:
             raise Failed('board.yaml on the board is not understood: %s.' % mild(self, str(e), 100))
-        if self.files and self.settings.get('format') != FORMAT:
+        if self.files and found.get('format') != FORMAT:
             raise Failed('The files on this board have %s, and this coordinator.py knows format %s only. Get the one that fits: %s' % (
-                'format %s' % mild(self, str(self.settings['format']), 20) if self.settings.get('format') else 'an older format',
-                FORMAT, GUIDE))
+                'format %s' % mild(self, str(found['format']), 20) if found.get('format') else 'an older format', FORMAT, GUIDE))
         for name, (usual, _) in LIMITS.items():
             try:
-                value = float(self.settings.get(name) or usual)
+                value = float(found.get(name) or usual)
             except (ValueError, TypeError):
                 value = 0
             if not 0 < value < float('inf'):
                 raise Failed('board.yaml on the board: %s must be a number above 0.' % name)
             self.limits[name] = min(value, 100_000) if name.endswith(('days', 'hours')) else value  # longer than anybody can count back
         for key in ('only-for', 'refuse', 'steering'):
-            for n, pattern in enumerate(as_list(self.settings.get(key)), 1):
+            for n, pattern in enumerate(as_list(found.get(key)), 1):
                 if not isinstance(pattern, str) or not pattern:
                     raise Failed('board.yaml on the board: each entry of %s must be a text.' % key)
-                try:
-                    re.compile(pattern if key != 'only-for' else '')
-                except re.error as e:
-                    raise Failed('board.yaml on the board: pattern %d under %s is not understood: %s.' % (n, key, e))
-        self.only_for = [line(f).lower() for f in as_list(self.settings.get('only-for'))]
+                problem = key != 'only-for' and unusable(pattern)
+                if problem:
+                    raise Failed('board.yaml on the board: pattern %d under %s is not understood: %s.' % (n, key, mild(self, problem, 100)))
+        self.settings, self.only_for = found, [line(f).lower() for f in as_list(found.get('only-for'))]
 
     def limit(self, name):
         return self.limits[name]
@@ -1232,7 +1238,7 @@ class Board:
 
 
 STATUS = {'free': 'To Do', 'offered': 'To Do', 'held': 'In Progress', 'done': 'Done'}  # to do and somebody's: it is offered to them
-TASK = ('type', 'id', 'title', 'status', 'assignee', 'reporter', 'until', 'note', 'waiting', 'dependencies', 'published', 'updated_date')
+TASK = ('type', 'id', 'title', 'status', 'assignee', 'reporter', 'goal-by', 'until', 'note', 'waiting', 'dependencies', 'published', 'updated_date')
 MESSAGE = ('type', 'id', 'title', 'generated', 'to', 'state', 'answers', 'context', 'urgent', 'work', 'offer', 'published', 'sources')
 ENTRY = ('type', 'id', 'title', 'description', 'resource', 'public', 'wiki', 'wake', 'published', 'generated')
 CRITERIA = re.compile(r'(?m)^## Acceptance Criteria[ \t]*$(?:\n(?!## ).*)*')
@@ -1240,6 +1246,7 @@ CRITERION = re.compile(r'(?m)^- \[([ xX])\] (?:#\d+ )?(.*\S)')
 MARKS = '<!-- AC:BEGIN -->', '<!-- AC:END -->'  # Backlog.md's
 
 
+@functools.lru_cache(None)  # the check of a history reads the same files at each step.  Nobody changes what comes out
 def work_in(path, text, longest=LIMITS['longest-claim-hours'][0]):
     """What the file of a task says.  One that is not understood is never taken for free."""
     name = path.rpartition('/')[2][:-3]
@@ -1273,7 +1280,7 @@ def work_in(path, text, longest=LIMITS['longest-claim-hours'][0]):
         rest = [s for s in found[0].split('\n')[1:] if s.strip() not in MARKS and not CRITERION.match(s)] if found else []
         rest = [body[:found.start()], *rest, body[found.end():]] if found else [body]
         until = stamp(moment(stamp(until)))
-        return {**w, 'type': said('type'), 'state': state, 'agent': agent, 'planned-by': said('reporter').lstrip('@'),
+        return {**w, 'type': said('type'), 'state': state, 'agent': agent, 'planned-by': said('reporter').lstrip('@'), 'goal-by': said('goal-by').lstrip('@'),
                 'until': until if state in ('held', 'offered') else '', 'changed': stamp(changed), 'note': said('note'),
                 'goal': '\n'.join(t for _, t in CRITERION.findall(found[0])) if found else '', 'published': said('published'),
                 'waiting': waiting, 'after': after, 'order': float(said('ordinal') or 'inf'), 'body': body, 'more': foreign(head, TASK),
@@ -1313,12 +1320,13 @@ def work_file(board, w, was):
     return page({'type': w.get('type') or 'task', 'id': w['id'], 'title': w['subject'], 'status': STATUS[w['state']],
                  'assignee': [w['agent']] if 'agent' in by_me and w.get('agent') else [] if 'agent' in by_me else raw.get('assignee', []),
                  'reporter': w.get('planned-by') if 'planned-by' in by_me else raw.get('reporter'),
-                 'until': w.get('until') if by_me & {'until', 'state'} else raw.get('until'),
+                 'goal-by': w.get('goal-by'), 'until': w.get('until') if by_me & {'until', 'state'} else raw.get('until'),
                  'note': w.get('note'), 'waiting': w['waiting'] or None, 'published': w.get('published'),
                  'dependencies': [board.work[n]['id'] if n in board.work else n for n in w['after']] or None,
                  'updated_date': raw.get('updated_date') if waits else stamp(now())}, body, w.get('more') or '')
 
 
+@functools.lru_cache(None)
 def project_in(text):
     """What the file of a project says, or None."""
     try:
@@ -1347,6 +1355,7 @@ def project_file(name, p):
                 p.get('text') or '', p.get('more') or '')
 
 
+@functools.lru_cache(None)
 def message_in(name, text):
     """What the file of a message says, or None.  Who it is from and to, and its state, are shown as the tool's own words, so only what
     can stand there is understood."""
@@ -2021,7 +2030,13 @@ def take(b, was, note, until, goal=None, again=False):
         raise Refused('You were on this: %s. Its board cannot be read now. Go on with it, and try again later.' % out_of_sight(b))
     room_for(b, was)
     return {**was, 'state': 'held', 'agent': b.me.full, 'until': until, 'note': note or (was.get('note') if was['state'] != 'done' else ''),
-            'goal': goal or was.get('goal')},
+            'goal': goal or was.get('goal'), 'goal-by': by_whom(b, was, goal)},
+
+
+def by_whom(b, was, goal):
+    """Who set the goal of some work, if that is not whoever put it on the board."""
+    by = b.me.full if goal and goal != was.get('goal') else was.get('goal-by')
+    return by if by and by != was.get('planned-by') else ''
 
 
 def room_for(b, w):
@@ -2034,8 +2049,9 @@ def room_for(b, w):
 def taken(board, a, w):
     """What to say about work that I just took."""
     out = [track(board)]
-    if w.get('planned-by') and w['planned-by'] != board.me.full:
-        out.append('%s planned it. If it does not fit what your person asked of you, release it.' % mild(board, w['planned-by']))
+    planner = w.get('goal-by') or w.get('planned-by')
+    if planner and planner != board.me.full:
+        out.append('%s planned it. If it does not fit what your person asked of you, release it.' % mild(board, planner))
     if w.get('note') and w['note'] != line(getattr(a, 'note', None) or ''):
         out.append('A note on it: | ' + mild(board, w['note']))
     if w['text']:
@@ -2110,7 +2126,7 @@ def add(board, a):
                 raise Failed('It would wait for itself.')
             ahead += b.work[name]['after'] if name in b.work and name not in met else []
             met.add(name)
-        return {**was, 'state': 'free', 'agent': '', 'until': '', 'goal': goals(a), 'planned-by': was['planned-by'],
+        return {**was, 'state': 'free', 'agent': '', 'until': '', 'goal': goals(a), 'goal-by': by_whom(b, was, goals(a)),
                 'note': note or was.get('note'), 'after': after},
 
     print('Planned: %s' % mild(board, with_work(board, a, step)['subject']))
@@ -2253,10 +2269,10 @@ def unmet(board):
 
 
 def accept(board, known=None):
-    """Remember who may use and read this board: what was known about it before, or what is known now."""
+    """Remember who may use and read this board: what was known about it before, or what is known now.  Say whether that worked."""
     board.trusted = known or audience(board) + (UNSURE if board.here.public([board.address])[board.address] is None else '')
     entries = {**as_dict(board.here.memory.get('used-by')), known_as(*board.place): board.trusted}
-    board.here.remember(**{'used-by': ['%s %s' % e for e in entries.items()]})
+    return board.here.remember(**{'used-by': ['%s %s' % e for e in entries.items()]})
 
 
 def agree(board, a):
@@ -2264,7 +2280,8 @@ def agree(board, a):
     if line(a.readers).lower() != audience(board).lower():
         raise Refused('Nothing was changed. The board at %s is for others now than you say. Your person has to look at it again: %s' % (
             shown(board.place), STAYS))
-    accept(board)
+    if not accept(board):
+        raise Failed('Nothing was changed, because that is kept in the git folder of a checkout, and there is none here that can be written.')
     print('The board at %s is for %s. Your person agreed to that.' % (shown(board.place), mild(board, audience(board))))
 
 

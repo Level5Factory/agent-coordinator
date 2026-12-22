@@ -40,7 +40,7 @@ def words(entry):
     """What somebody wrote in a file: the texts, and what stands where the tool puts a name, if it is none."""
     if not entry:
         return []
-    names = [entry.get(k) for k in ('type', 'state', 'answers', 'context', 'work', 'offer', 'urgent', 'planned-by')] + [
+    names = [entry.get(k) for k in ('type', 'state', 'answers', 'context', 'work', 'offer', 'urgent', 'planned-by', 'goal-by')] + [
         n for k in ('waiting', 'after', 'to') for n in entry.get(k, [])] + entry.get('raw', {}).get('assignee', [])
     return c.told(entry) + c.each(entry.get('goal')) + [n for n in names if n and re.search(r'\s', n)]
 
@@ -130,23 +130,24 @@ def breaches(before, after, author, at):
             breach('own-choice', 'gave %s to %s, who did not take it', name, a['agent'])
         if live(b) and not own and not same and not (b['state'] == 'offered' and b['agent'] in (author, project)):
             breach('no-taking', 'changed %s, which %s holds', name, b['agent'])
-        if a['state'] == 'done' and not own and (b or {}).get('state') != 'done' and a.get('goal'):
+        if a['state'] == 'done' and not own and (b or {}).get('state') != 'done' and (a.get('goal') or b and b['state'] in ('held', 'offered')):
             breach('no-taking', 'finished %s without holding it', name)
         if b is not None and b.get('goal') and a.get('goal') != b['goal'] and (
                 live(b) or a['state'] in ('held', 'done') and b['state'] != 'done'):
             breach('fixed-goal', 'changed the goal of %s, which somebody works towards', name)
-        if a.get('planned-by') not in ('', *me, (b or {}).get('planned-by')):
-            breach('own-name', 'planned %s in the name of %s', name, a['planned-by'])
+        for planner in sorted({a[k] for k in ('planned-by', 'goal-by') if a[k] not in ('', *me, (b or {}).get(k))}):
+            breach('own-name', 'planned %s in the name of %s', name, planner)
         if a['state'] == 'done' and a.get('goal') and not a.get('note'):
             breach('shown-result', 'finished %s without saying what shows it', name)
         if a['state'] == 'held':
             if taken and c.missing(now, a) and (b or {}).get('state') != 'done':
                 breach('in-order', 'took %s before what it waits for', name)
-            if c.moment(a['until']) - at > datetime.timedelta(hours=now.limit('longest-claim-hours'), minutes=5):
-                breach('own-task', 'holds %s for longer than the board allows', name)
-            if not live(b) and sum(live(w) and w['state'] == 'held' and w['agent'] == a['agent'] for w in now.work.values()) > now.limit(
-                    'most-work'):  # also if it renews a claim that had run out
+            if (taken or not live(b)) and sum(live(w) and w['state'] == 'held' and w['agent'] == a['agent'] for w in now.work.values()) > (
+                    now.limit('most-work')):  # also if it renews a claim that had run out
                 breach('own-task', 'holds more work at once than the board allows, with %s', name)
+        if a['until'] and a['until'] != (b or {}).get('until') and c.moment(a['until']) - at > datetime.timedelta(
+                hours=now.limit('longest-claim-hours'), minutes=5):
+            breach('own-task', 'keeps %s from others for longer than the board allows', name)
 
     for path in sorted({p for p in {*before, *after} if before.get(p) != after.get(p)}):
         folder, name = re.match(r'(.*/)?(.*?)(?:\.md|\.yaml)?$', path, re.S).groups()
@@ -177,6 +178,8 @@ def breaches(before, after, author, at):
         said('message ' + name, [t for t in words(m) if t not in titles], m)
         proper('message ' + name, [t for t in words(m) if t not in titles])
         talk = now.conversation(m)
+        if not just_before(m['sent'], at):
+            breach('nothing-rewritten', 'gave message %s a time at which it was not sent', name)
         if m['from'] != author:
             breach('own-name', 'sent message %s in the name of %s', name, m['from'])
         if m.get('decided-by') and not m.get('evidence'):
@@ -207,11 +210,16 @@ def settings(text):
 
 
 def agreed(entry, at):
-    """Whether a person agreed to what was written in this step: `published` says when, and that is not long before."""
+    """Whether a person agreed to what was written in this step: `published` says when."""
     try:
-        return datetime.timedelta(minutes=-5) <= at - c.moment(entry.get('published') or '') <= datetime.timedelta(hours=1)
+        return just_before(entry.get('published') or '', at)
     except ValueError:
         return False
+
+
+def just_before(text, at):
+    """Whether this time in a file is that of a step, or not long before it."""
+    return -LATE <= at - c.moment(text) <= datetime.timedelta(hours=1)
 
 
 def usable(files):

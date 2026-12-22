@@ -293,6 +293,19 @@ def test_planned_work_is_taken_in_order(three):
     assert 'YOUR WORK: Sell the kettle' in said and re.search('notes/.* planned it', said)
 
 
+def test_whoever_takes_work_is_told_who_set_its_goal(three):
+    three.run(three.notes, 'add', 'Build the kettle', '--goal', 'It boils')
+    three.run(three.web, 'add', 'Build the kettle', '--goal', 'It whistles')
+    said = three.run(three.shop, 'claim', 'Build the kettle')
+    assert 'ITS GOAL: It whistles' in said and me(three, three.web) + ' planned it' in said
+    three.run(three.shop, 'release', 'Build the kettle')
+    three.run(three.notes, 'add', 'Build the kettle', '--goal', 'It boils')
+    assert me(three, three.notes) + ' planned it' in three.run(three.web, 'claim', 'Build the kettle')
+    assert 'goal-by' not in three.file(c.TASKS + 'task-build-the-kettle.md')
+    three.run(three.web, 'add', 'Sell the kettle', '--goal', 'One is sold')
+    assert 'planned it' not in three.run(three.web, 'done', 'Build the kettle', '--note', 'It boiled') + three.run(three.web, 'next')
+
+
 # ---- the files
 def test_yaml_is_read_as_it_was_written():
     yaml = pytest.importorskip('yaml')

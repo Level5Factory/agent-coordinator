@@ -1,5 +1,6 @@
 """Nothing private leaves a project unless its person agrees: it is stopped before it is sent, and the check of the history finds it."""
 import base64
+import contextlib
 import http.server
 import io
 import json
@@ -234,8 +235,11 @@ def test_a_folder_that_cannot_be_looked_into_hides_no_other(mixed, monkeypatch):
     for left_out in (PermissionError(13, 'not allowed'), FileNotFoundError(2, 'gone')):  # what I may not enter, my agent cannot have read
         assert folders(left_out) == (['notes', 'shop', 'vault', 'web'], [])
     assert folders(OSError(5, 'broken')) == (['notes', 'shop', 'vault', 'web'], [('attic', 'broken')])
-    monkeypatch.setattr(c, 'listed', lambda folder: ([], OSError(5, 'broken')))
-    assert [why for _, why in c.around(here)[1]] == ['broken', 'broken']
+    for problem in (OSError(5, 'broken'), PermissionError(13, 'not allowed')):  # `ls ..` fails, but `cat ../vault/plan.md` can work
+        monkeypatch.setattr(c, 'listed', lambda folder, problem=problem: ([], problem))
+        assert [why for _, why in c.around(here)[1]] == [problem.strerror] * 2
+        with pytest.raises(c.Failed, match='cannot be opened: ' + problem.strerror):
+            c.private_in(here, types.SimpleNamespace(address='', projects={}), ['Hello'])
 
 
 SILENT = {'PUBLIC': '', 'PRIVATE': ''}  # a host that answers nobody, such as one that was asked too often
@@ -276,7 +280,7 @@ def test_nothing_is_sent_while_a_repository_next_to_this_one_cannot_be_opened(mi
     else:
         (mixed.vault / '.git' / 'HEAD').unlink()
     said = mixed.run(mixed.web, 'tell', 'shop', 'Hello', code=1)
-    assert 'Nothing was sent. What is private here is not known, because git does not open' in said and (
+    assert 'Nothing was sent. What is private here is not known, because' in said and 'cannot be opened' in said and (
         'near' if how == 'moved' else 'vault') in said
 
 
@@ -308,7 +312,7 @@ def test_a_repository_is_private_unless_its_host_or_the_board_says_otherwise(tmp
                'git@gitlab.com:acme/vault', 'https://codeload.github.com/acme/vault/zip']
     assert set(t for t, _ in c.private_in(here, board, fine + stopped)) == set(stopped)
     monkeypatch.setattr(c, 'around', lambda here: ({}, [('/work/vault', 'it belongs to another user')]))
-    with pytest.raises(c.Failed, match='git does not open /work/vault: it belongs to another user'):
+    with pytest.raises(c.Failed, match='/work/vault cannot be opened: it belongs to another user'):
         c.private_in(here, board, ['Hello'])
 
 
@@ -435,7 +439,8 @@ def test_a_list_of_private_terms_can_hold_patterns(mixed):
     for text in ('See HX-12', 'A BlueHeron', 'blue_heron again', 'First\nTea: now', 'At Cafe\u0301 nine'):
         assert 'holds one of the private terms' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3), text
     mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', 'Two blue herons, hx-a, green tea: 2 cups, private: no, zone:+0000')
-    for wrong, why in (('re:(', 'line 2 is not a pattern'), ('re:', 'line 2 is not a pattern'), ('Heron # a bird', 'line 2 has a comment')):
+    odd = [(s, 'line 2 is not a pattern') for s in ('re:(', 're:', 're:a{99999999999}')]
+    for wrong, why in (*odd, ('Heron # a bird', 'line 2 has a comment')):
         path.write_text('Teacup\n%s\n' % wrong)
         said = mixed.run(mixed.web, 'tell', 'shop', 'Hello', code=1)
         assert why in said and 'Teacup' not in said and 'bird' not in said
@@ -857,6 +862,16 @@ def test_a_change_of_who_may_use_a_board_stops_everybody(three):
     three.run(three.web, 'inbox', code=3)
     assert 'is for any project. Your person agreed' in three.run(three.web, 'agree', 'notes', 'any project')
     three.run(three.web, 'inbox')
+
+
+@pytest.mark.parametrize('kept', [True, False])
+def test_an_agreement_that_cannot_be_kept_is_none(kept, capsys):
+    here = types.SimpleNamespace(memory={}, remember=lambda **_: kept, public=lambda addresses: dict.fromkeys(addresses, False))
+    board = types.SimpleNamespace(here=here, place=('/srv/notes', 'agent-board'), address='/srv/notes', used_by=lambda: 'any project',
+                                  openness=lambda: c.SHARED, settings={}, limit=lambda name: 100)
+    with contextlib.nullcontext() if kept else pytest.raises(c.Failed, match='Nothing was changed'):
+        c.agree(board, types.SimpleNamespace(readers='any project'))
+    assert ('Your person agreed' in capsys.readouterr().out) == kept
 
 
 @pytest.mark.parametrize('command', [('tell', 'shop', PLAN), ('claim', PLAN), ('project', '--about', PLAN)])
