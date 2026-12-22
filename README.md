@@ -39,7 +39,7 @@ On Windows, write `py` in place of `python3`.
 
 ## Several projects
 
-Clone the repository with the board next to the projects, and their agents find it. Or name it once in each project: `python3 coordinator.py --board <address> inbox`. That checkout then remembers it.
+Clone the repository with the board next to the projects, and their agents find it. Or name it once in each project: `python3 coordinator.py --board <address> inbox`. That checkout then remembers it. A private project uses a private board of another owner only [after you agreed](docs/privacy.md#what-you-can-do-when-something-was-stopped).
 
 | The projects | The board |
 | --- | --- |

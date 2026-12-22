@@ -43,7 +43,7 @@ We would like to use 3.9. Is that fine for you?
 | `type` | `question`: each project it goes to owes an answer. `notice`: nobody owes anything. `answer`: a reply to either |
 | `id` | The name of the file |
 | `title` | What it is about, in at most 200 characters |
-| `generated` | `by`: the sender, as `project/agent`. `at`: when it was sent |
+| `generated` | `by`: the sender, as `project/agent`, without spaces. `at`: when it was sent |
 | `to` | Projects, agents as `project/agent`, or `all`. A question to `all` is settled by the first answer |
 | `answers` | In an answer: the id of the message that it replies to |
 | `context` | In an answer: the id of the first message of the conversation |
@@ -54,6 +54,8 @@ We would like to use 3.9. Is that fine for you?
 | `work`, `offer` | Written by the tool: the task that the message is about |
 
 A message is never changed after it was sent.
+
+A message with another state, or with a sender or receiver that cannot be one, is not shown. The inbox names its file as one that is not understood, and so does the check of the history.
 
 The states are those of A2A 1.0, where `working` is `TASK_STATE_WORKING` and so on. A question without an answer is `TASK_STATE_SUBMITTED`.
 

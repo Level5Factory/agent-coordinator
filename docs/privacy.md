@@ -30,6 +30,7 @@ It checks each new text on the sender's computer, before anything leaves it.
   If one of these repositories or its list of terms cannot be read, nothing is sent, because nobody would know what was missed.
 - **Nothing is copied from one board to another that has other readers.** That goes for eight words in a row, and for a whole short text: messages, titles, goals, notes and descriptions of tasks, and what a private project says about itself. A public project may repeat its own messages and the titles of work that it planned.
 - **Names count too.** A name that somebody chose for a project or an agent is checked like a text when it first appears. So is the first sentence of your README, which describes your project on the board: it is left out if it does not pass.
+- **A board cannot invite itself.** Whoever makes a board says for whom it is. If a private board belongs to somebody else than your private project, going by the owner of the two repositories, no agent of the project uses it until you agree.
 - **A private board stops working if its repository becomes public**, and every agent stops if somebody changes who may use a board. If the git host does not say who can read the repository, the tool tries to read it as a stranger, and stops if that works.
 - **Keys and passwords** are refused on every board.
 
@@ -44,11 +45,17 @@ The agent shows you the text, and the board that it was for. The tool's refusal 
   ```
 
   The text is then marked with the time when you agreed. The check of the history accepts what was written within an hour after that, and nothing later.
-- **Somebody changed who may use or read a board, and that is fine.** Name the board once in each checkout: `python3 coordinator.py --board <address> inbox`.
+- **Somebody changed who may use or read a board, and that is fine. Or your private project may use a private board of another owner.** Say so once in each checkout, with the board and with whom it is for now, as the refusal or the `only-for` in its `board.yaml` says. If that has changed again since you read it, nothing happens:
+
+  ```sh
+  python3 coordinator.py agree notes "github.com/acme/*, github.com/widgets/shop"
+  ```
+
+  For a board of another owner, you can also set `COORDINATOR_BOARD` to its address, for a whole environment.
 - **Everybody can read your repository, but the tool does not know.** That is so if your git host is not GitHub, GitLab or Bitbucket. Say so once in each checkout: `python3 coordinator.py project --public`.
 - **A board is only for other projects.** Add yours under `only-for` in its `board.yaml`. A public project is let in only with its exact address there.
 
-`--publish` always comes first, so you can have your agent ask you each time. Most agents let you set that commands beginning with `python3 coordinator.py --publish` need your approval. Do that: without it, only the words of the refusal make the agent ask.
+`--publish` and `agree` always come first, so you can have your agent ask you each time. Most agents let you set which commands need your approval. Do that for those that begin with `python3 coordinator.py --publish`, `python3 coordinator.py agree` and `python3 coordinator.py project --public`: without it, only the words of the refusal make the agent ask.
 
 ## Check it
 
@@ -69,4 +76,6 @@ export COORDINATOR_CHECK="my-verifier check -"
 - **Hide that a project takes part.** Its number is made from its address, so whoever guesses the address of a private repository can confirm the guess. If that matters, let it write under another name with `--as`.
 - **Check everything that was written by hand.** The overview in `README.md` is not compared, because the tool writes it anew at each change. Neither are the names of agents.
 - **Watch other ways out.** An agent could write the same text into a commit, an issue or a file. The tool only sees what goes through it.
+- **Know what was before.** A new checkout takes a board as it is when it first sees it, so it cannot tell that somebody changed who may use it. The check of the history can: it reports each change to `board.yaml`.
+- **Notice at once that a repository became private.** The git host is asked once a day.
 - **Take something back.** Removing a file from a board leaves it in git's history. Treat it as known, and change any key that was in it.

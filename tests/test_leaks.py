@@ -489,8 +489,34 @@ def test_a_change_of_who_may_use_a_board_stops_everybody(three):
     three.limits('only-for: []\n')
     said = three.run(three.web, 'tell', 'shop', 'More', code=3)
     assert 'was for local/*, lab, and now it is for any project' in said
-    three.run(three.web, '--board', str(three.shared / 'notes.git'), 'inbox')
+    notes = str(three.shared / 'notes.git')
+    three.run(three.web, '--board', notes, 'tell', 'shop', 'More', code=3)  # to name a board is not to agree to that
+    three.run(three.web, '--board', notes, 'init', code=3)
+    three.run(three.web, 'agree', notes, 'local/*, lab', code=3)
+    three.run(three.web, '--as', 'ann', 'agree', notes, 'any project', code=2)
+    three.run(three.web, 'inbox', code=3)
+    assert 'is for any project. Your person agreed' in three.run(three.web, 'agree', 'notes', 'any project')
     three.run(three.web, 'inbox')
+
+
+def test_a_board_of_somebody_else_cannot_invite_a_private_project(world):
+    for name, owner in (('notes', 'lab'), ('shop', 'acme'), ('ours', 'acme')):
+        world.git(world.project(name), 'remote', 'set-url', 'origin', 'git@git.example.com:%s/%s.git' % (owner, name))
+    ssh = world.shared / 'ssh.py'  # the host of these addresses is this computer
+    ssh.write_text('import shlex, subprocess, sys\nwhat, path = shlex.split(sys.argv[-1])\n'
+                   'sys.exit(subprocess.call(["git", what[4:], %r + path.rpartition("/")[2]]))\n' % (world.shared.as_posix() + '/'))
+    known, shop = {'https_proxy': 'http://127.0.0.1:9', 'GIT_SSH_VARIANT': 'simple', 'GIT_SSH_COMMAND': '"%s" "%s"' % (
+        pathlib.Path(sys.executable).as_posix(), ssh.as_posix())}, world.work / 'shop'
+    world.run(world.work / 'notes', 'init', '--only-for', 'git.example.com/*', env=known)
+    before = world.files()
+    world.run(world.work / 'ours', 'init', '--only-for', 'git.example.com/acme/*', env=known)
+    assert 'ours.git' in world.run(shop, 'claim', PLAN, env=known)  # one of the same owner needs no word
+    said = world.run(shop, '--board', 'notes', 'claim', PLAN, env=known, code=1)
+    assert 'belongs to somebody else' in said and 'What they can do: http' in said and world.files() == before
+    world.run(shop, '--board', 'git@git.example.com:lab/notes.git', 'init', env=known, code=3)
+    world.run(shop, '--board', 'notes', 'inbox', env={**known, 'COORDINATOR_BOARD': 'git@git.example.com:lab/notes.git'})
+    world.run(shop, 'agree', 'notes', 'git.example.com/*', env=known)
+    world.run(shop, '--board', 'notes', 'tell', 'notes', 'Hello there', env=known)
 
 
 def test_a_board_with_a_space_in_its_address_is_remembered(world):

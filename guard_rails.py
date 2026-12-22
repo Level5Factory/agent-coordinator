@@ -280,7 +280,7 @@ def steps(place, folder, last=None):
 
     c.git('init', '-q', '--bare', folder)
     try:
-        git('fetch', '-q', '--no-tags', place[0], '+refs/heads/%s:refs/heads/board' % place[1])
+        git('fetch', '-q', '--no-tags', '--', place[0], '+refs/heads/%s:refs/heads/board' % place[1])
     except c.Failed as e:
         raise c.Failed('The board at %s cannot be read: %s' % (c.shown(place), e))
     files = {}
@@ -319,7 +319,7 @@ def main(argv=None):
     ap.add_argument('--last', type=int, metavar='N', help='only the last N steps')
     a = ap.parse_args(argv)
     try:
-        here, total = c.Here(), 0
+        here, total, plain = c.Here(), 0, State({'board.yaml': 'format: %s\n' % c.FORMAT})
         known, chosen = c.places(here, a.board)
         with tempfile.TemporaryDirectory(prefix='agent-board-') as folder:
             boards = [c.Board(p, os.path.join(folder, str(n)), lambda board: c.Me('nobody', 'nobody'), here) for n, p in enumerate(known)]
@@ -348,7 +348,7 @@ def main(argv=None):
                     found += outside(here, place, history[older:], [b for b in others if not b.broken], rules)
                 total += len(found)
                 for rail, commit, author, at, text in found:
-                    print('%s: %s %s (%s, commit %s)' % (rail, c.line(author), c.line(text), c.day(c.stamp(at.astimezone(
+                    print('%s: %s %s (%s, commit %s)' % (rail, c.mild(plain, author), c.mild(plain, text), c.day(c.stamp(at.astimezone(
                         datetime.timezone.utc))), commit[:12]))
                 print('%s: %d steps checked, %s.%s' % (
                     c.shown(place), len(history) - older, '%d breaches' % len(found) if found else 'no breach',
