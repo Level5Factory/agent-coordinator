@@ -458,17 +458,17 @@ class Here:
         return os.path.abspath(os.path.join(self.top, url)) if is_path(url) else url
 
     def public(self, addresses):
-        """{address: whether everybody can read it, or None}.  A host is asked once a day."""
+        """{address: whether everybody can read it, or None}.  A host is asked once a day.  While it gives no answer, its last one counts."""
         today, known = stamp(now())[:10], {a: repository(a) for a in addresses}
         own = repository(self.address()) if self.top and self.memory.get('person-says') == 'public' else None
-        old = self.memory if self.memory.get('asked') == today else {}
-        yes, no = (set(as_list(old.get(k))) for k in ('public', 'private'))
-        ask = sorted({n for n in known.values() if n not in yes | no and n.partition('/')[0] in HOSTS})
+        yes, no, old = (set(as_list(self.memory.get(k))) for k in ('public', 'private', 'to-ask'))
+        old = old if self.memory.get('asked') == today else yes | no
+        ask = sorted({n for n in known.values() if (n in old or n not in yes | no) and n.partition('/')[0] in HOSTS})
         if ask:
             with concurrent.futures.ThreadPoolExecutor(NEARBY) as pool:
-                answers = dict(zip(ask, pool.map(public, ask)))
-            yes, no = yes | {n for n in ask if answers[n]}, no | {n for n in ask if answers[n] is False}
-            self.remember(asked=today, public=sorted(yes), private=sorted(no))
+                answers = {n: answer for n, answer in zip(ask, pool.map(public, ask)) if answer is not None}
+            yes, no = yes - set(answers) | {n for n in answers if answers[n]}, no - set(answers) | {n for n in answers if not answers[n]}
+            self.remember(**{'asked': today, 'public': sorted(yes), 'private': sorted(no), 'to-ask': sorted(old - set(answers))})
         return {a: False if n in no else True if n in yes or n == own else None for a, n in known.items()}
 
     def about(self):
@@ -564,12 +564,12 @@ def around(here):
     for f in folders:
         try:
             there = Here(f)
-            if there.top:
+            if there.top and os.path.samefile(there.top, f):
                 out.setdefault(names.setdefault(repository(there.address()), there.address()), []).append(f)
-            elif there.closed:
-                shut.append((f, there.closed))
-        except Failed:
-            pass
+            else:  # such as a worktree whose repository was moved
+                shut.append((f, there.closed or 'it belongs to a repository that is not there'))
+        except (Failed, OSError) as e:
+            shut.append((f, str(e)))
     return out, shut
 
 
@@ -705,7 +705,8 @@ def private_in(here, board, texts, own=None):
                     data = f.read()
             except OSError as e:
                 raise Failed('What is private here is not known, because %s cannot be read: %s' % (full, e.strerror))
-            w = [] if b'\0' in data[:8000] else tokens(data.decode('utf-8', 'replace'))
+            text = data.decode(coding(data), 'replace')
+            w = [] if '\0' in text[:8000] else tokens(text)
             hits += sorted({(t, 'it holds a passage from %s in %s' % (path, why)) for i, first in enumerate(w) if first in heads
                             for t in runs.get(tuple(w[i:i + RUN]), ())})
     return hits
@@ -724,6 +725,11 @@ def usual(here, word):
                               seconds=30).returncode == 0
 
 
+def coding(data):
+    """How a file with text is written.  Some programs on Windows use the second way."""
+    return 'utf-8-sig' if data[:2] not in (b'\xff\xfe', b'\xfe\xff') else 'utf-16'
+
+
 def terms(path):
     """Patterns for the private terms in a file, one on each line.  If it cannot be read, that must stop everything: they would pass unseen.
 
@@ -734,7 +740,7 @@ def terms(path):
     try:
         with open(path, 'rb') as f:
             data = f.read()
-        text = data.decode('utf-16' if data[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig')
+        text = data.decode(coding(data))
         if '\0' in text:
             raise ValueError('it is no plain text')
         for n, t in enumerate(unicodedata.normalize('NFC', text).splitlines(), 1):
@@ -870,8 +876,8 @@ class Board:
 
     def used_by(self):
         """Whom it is for, in words.  If it cannot be read now, what this checkout remembers, or nothing."""
-        return ', '.join(self.only_for) or ANY if not self.broken else as_dict(self.here.memory.get('used-by')).get(
-            known_as(*self.place), '')
+        return ', '.join(self.only_for) or ANY if not self.broken else apart(as_dict(self.here.memory.get('used-by')).get(
+            known_as(*self.place), ''))[0]
 
     def readers(self):
         """What to say about who can read it."""
@@ -924,7 +930,7 @@ class Board:
         self.rules()
         for path, name, text in of(PROJECTS):
             p = project_in(text)
-            if NAME.fullmatch(name):
+            if NAME.fullmatch(name) and name != 'all':
                 self.projects[name] = p or {}
             self.odd += [] if p and name in self.projects else [path]
         for path, name, text in of('seen/', '.yaml'):
@@ -1370,8 +1376,8 @@ def identity(here, given):
                                          if NAME.fullmatch(c[:64]) and c != 'all']
     number, wiki = numbered(known), WIKI if here.top and os.path.isfile(os.path.join(here.top, WIKI)) else ''
     is_public = here.public([here.address()])[here.address()] if here.top else None
-    if is_public is None:
-        is_public = here.memory.get('person-says') == 'public'
+    if is_public is None and here.memory.get('person-says') == 'public':
+        is_public = True
 
     def who(board):
         name = next((n for n, p in board.projects.items() if known and p.get('repository') == known), None)
@@ -1383,13 +1389,15 @@ def identity(here, given):
                 raise Barred('The board at %s is for private matters, and everybody can read your repository, %s. Only a person can let it '
                              'in all the same.' % (shown(board.place), known))
         elif not is_public:
+            if is_public is None and name and not project:  # my host does not say, and the others know me: only a new text has to wait
+                return Me(name, agent, known, given=given)
             return Me(project or number, agent, given=given)
         if not project and not name and any(number + '/' in t for p, t in board.files.items() if p != PROJECTS + number + '.md'):
             name = number  # the others know it by that already
         name = project or name or next((c for c in choices if c not in board.projects), None)
         if not name:
             raise Failed('Another project on the board has the name %s. Choose one with --as PROJECT/NAME.' % words[-1])
-        return Me(name, agent, known, about, is_public, given, wiki)
+        return Me(name, agent, known, about, bool(is_public), given, wiki)
     return who
 
 
@@ -2112,9 +2120,18 @@ def person_says(here):
         e for e in as_list(here.memory.get('used-by')) if not e.startswith(known_as(here.address(), ''))]})
 
 
+OPEN, UNSURE = ', and everybody can read it', ', and its host did not say who can read it'
+
+
 def audience(board):
     """Who may use this board, and whether everybody can read it."""
-    return board.used_by() + (', and everybody can read it' if board.openness() == PUBLIC else '')
+    return board.used_by() + (OPEN if board.openness() == PUBLIC else '')
+
+
+def apart(readers):
+    """Who may use a board, and what is known about who can read it."""
+    end = next((e for e in (OPEN, UNSURE) if readers.endswith(e)), '')
+    return readers[:len(readers) - len(end)], end
 
 
 def trust(board):
@@ -2122,10 +2139,11 @@ def trust(board):
     if unmet(board):
         raise Refused(unmet(board))
     old, new = board.trusted or as_dict(board.here.memory.get('used-by')).get(known_as(*board.place)), audience(board)
-    if old not in (None, new):
+    (whom, reads), silent = apart(old or new), board.here.public([board.address])[board.address] is None  # which is no change
+    if whom != board.used_by() or reads != apart(new)[1] and reads != UNSURE and not silent:
         raise Refused('The board at %s was for %s, and now it is for %s. That decides what may be written there, so stop here and tell '
-                      'your person. What they can do: %s' % (shown(board.place), mild(board, old), mild(board, new), STAYS))
-    accept(board)
+                      'your person. What they can do: %s' % (shown(board.place), mild(board, old.replace(UNSURE, '')), mild(board, new), STAYS))
+    accept(board, old if silent else None)
 
 
 def unmet(board):
@@ -2142,9 +2160,9 @@ def unmet(board):
             'that yet. Tell them. What they can do: %s' % (shown(board.place), STAYS))
 
 
-def accept(board):
-    """Remember who may use and read this board."""
-    board.trusted = audience(board)
+def accept(board, known=None):
+    """Remember who may use and read this board: what was known about it before, or what is known now."""
+    board.trusted = known or audience(board) + (UNSURE if board.here.public([board.address])[board.address] is None else '')
     entries = {**as_dict(board.here.memory.get('used-by')), known_as(*board.place): board.trusted}
     board.here.remember(**{'used-by': ['%s %s' % e for e in entries.items()]})
 

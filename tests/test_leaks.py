@@ -165,6 +165,53 @@ def test_nothing_is_sent_if_a_private_file_cannot_be_read(tmp_path, monkeypatch)
         c.private_in(here, board, [PLAN])
 
 
+SILENT = {'PUBLIC': '', 'PRIVATE': ''}  # a host that answers nobody, such as one that was asked too often
+
+
+def test_a_host_that_gives_no_answer_changes_nothing(mixed):
+    mixed.run(mixed.web, 'claim', 'Paint the door', '--goal', 'It is green')
+    who = re.search(r'You are (web/\w+)', mixed.run(mixed.web, 'inbox'))[1]
+    for later in ({}, {'TOMORROW': 'yes'}):
+        said = mixed.run(mixed.web, 'inbox', env={**SILENT, **later})
+        assert 'You are %s.' % who in said and 'YOUR WORK: Paint the door' in said
+        mixed.run(mixed.web, 'tell', 'shop', 'Half of the door is green', env={**SILENT, **later})
+        mixed.run(mixed.web, 'tell', 'shop', 'It is about vault', env={**SILENT, **later}, code=3)
+        mixed.run(mixed.vault, 'tell', 'shop', 'Hello', env={**SILENT, **later}, code=3)
+    mixed.run(mixed.web, 'done', 'Paint the door', '--note', 'A photo', env={'TOMORROW': 'yes'})
+    assert c.numbered(c.repository(str(mixed.world.shared / 'web.git'))) not in mixed.board()
+
+
+def test_a_new_checkout_while_the_host_gives_no_answer(mixed):
+    other, late = mixed.world.clone('web', 'web-2'), mixed.world.project('late')
+    assert 'You are web/' in mixed.run(other, 'inbox', env=SILENT)  # the board knows that name
+    assert 'You are project-' in mixed.run(late, 'inbox', env=SILENT)
+    for here in (other, late):
+        assert 'not known to be public' in mixed.run(here, 'tell', 'shop', 'Hello', env=SILENT, code=3)
+    known = {'PUBLIC': 'shop web notes late'}
+    for here in (other, late):  # and when it answers, that is no change of the board
+        mixed.run(here, 'tell', 'shop', 'Hello', env=known)
+    said = mixed.run(late, 'inbox', env={'PUBLIC': 'shop web late', 'PRIVATE': 'vault notes', 'TOMORROW': 'yes'}, code=3)
+    assert 'was for any project, and everybody can read it, and now it is for any project.' in said
+
+
+@pytest.mark.parametrize('how', ['moved', 'damaged'])
+def test_nothing_is_sent_while_a_repository_next_to_this_one_cannot_be_opened(mixed, how):
+    if how == 'moved':
+        far = mixed.world.project('far', folder='far')
+        mixed.world.git(far, 'worktree', 'add', '-q', '../near')
+        far.rename(mixed.world.work.parent / 'far')
+    else:
+        (mixed.vault / '.git' / 'HEAD').unlink()
+    said = mixed.run(mixed.web, 'tell', 'shop', 'Hello', code=1)
+    assert 'Nothing was sent. What is private here is not known, because git does not open' in said and (
+        'near' if how == 'moved' else 'vault') in said
+
+
+def test_a_file_from_a_program_on_windows_is_compared_too(mixed):
+    (mixed.vault / 'plan.txt').write_text(PLAN, encoding='utf-16')
+    assert 'a passage from plan.txt' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', PLAN, code=3)
+
+
 def test_the_check_of_the_history_looks_for_a_plain_name_only_where_it_can_tell(mixed):
     for who in ('web', 'shop'):
         mixed.world.by_hand(who + '/ann', lambda f, who=who: message(
