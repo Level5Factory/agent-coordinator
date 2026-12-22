@@ -1,7 +1,7 @@
 """Runs coordinator.py or guard_rails.py as if a git host had said which repositories are public.  No test asks a real host.
 
 PUBLIC and PRIVATE hold names of repositories.  The host does not know any other.  ASKED is a file that notes each question.
-With TOMORROW it is a day later.
+A stranger can read those in STRANGERS.  With TOMORROW it is a day later.
 """
 import io
 import json
@@ -29,4 +29,5 @@ if 'TOMORROW' in os.environ:
     coordinator.now = lambda: today + coordinator.datetime.timedelta(days=1)
 coordinator.HOSTS['local'] = ('https://host.example.com/%s', coordinator.HOSTS['github.com'][1])  # where the tests keep repositories
 setattr(coordinator.urllib.request, 'urlopen', urlopen)
+coordinator.stranger = lambda known: known.rpartition('/')[2] in os.environ.get('STRANGERS', '').split()
 sys.exit((guard_rails if sys.argv[1] == 'guard_rails' else coordinator).main(sys.argv[2:]))

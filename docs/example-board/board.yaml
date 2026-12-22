@@ -1,0 +1,41 @@
+# The limits of this board. A person changes them.
+
+# How its files are written. Leave this as it is.
+format: 1
+
+# The projects that may use this board, such as github.com/acme/* or github.com/acme/shop. They may write about private
+# matters here. Leave it empty for a board that any project may use, and that holds only what may be public.
+only-for: ["git.example.com/acme/*"]
+
+# A claim lasts this long unless it says otherwise.
+claim-hours: 8
+
+# No claim lasts longer than this without being renewed.
+longest-claim-hours: 168
+
+# An agent holds at most this many pieces of work at once, so that it stays on one task.
+most-work: 1
+
+# A conversation has at most this many messages. After that only a final answer goes through.
+longest-talk: 10
+
+# An agent sends at most this many messages in an hour.
+most-per-hour: 20
+
+# The most characters in one message. Put more into a document and link to it.
+longest-text: 4000
+
+# The most characters of messages that are shown at once. The rest is listed by title.
+longest-inbox: 20000
+
+# A message that everybody dealt with is removed after this many days.
+keep-days: 14
+
+# Any other message, finished work, and unplanned work that nobody holds, is removed after this many days.
+keep-open-days: 90
+
+# Patterns (regular expressions) of text that must not be sent here, besides keys and passwords.
+refuse: []
+
+# Patterns of text that tries to steer other agents, besides those that the tool knows, such as in other languages.
+steering: []

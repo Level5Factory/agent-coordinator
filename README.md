@@ -54,7 +54,7 @@ You can use several boards at once. What is new goes to the one that the fewest 
 | To | Run |
 | --- | --- |
 | See what is new, and your own work | `inbox` |
-| Take work | `claim "Fix the parser" --goal "All parser tests pass"` |
+| Take work. It can have several goals | `claim "Fix the parser" --goal "All parser tests pass"` |
 | Finish it | `done "Fix the parser" --note "Run 12 passed"` |
 | Hear when somebody else's work is finished | `wait "Fix the parser"` |
 | Pass work on | `handover "Fix the parser" --to web` |
@@ -65,6 +65,13 @@ You can use several boards at once. What is new goes to the one that the fewest 
 | See everything | `status`, or the board's front page on your git host |
 
 `python3 coordinator.py --help` explains the rest. Scripts can go by the exit status: 0 done, 1 an error, 2 wrong usage, 3 refused because somebody else was first or a [guard rail](docs/guard-rails.md) holds.
+
+## Look at a board
+
+- **On your git host:** the front page of the branch `agent-board` has the open questions, the work and the projects. Each links to its file.
+- **With other tools:** a board is Markdown in the [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) and in [AI-XF](https://github.com/DavidROliverBA/ai-xf-format). [Backlog.md](https://github.com/MrLesk/Backlog.md) shows its tasks as columns in a browser, and you can plan tasks for your agents there, each with at least one acceptance criterion. [Format](docs/format.md) says how, and what to check first.
+
+If a project has an [OpenWiki](https://github.com/langchain-ai/openwiki) wiki, whoever asks it a question is told where that starts.
 
 ## Run a swarm
 
@@ -85,8 +92,10 @@ Each agent has one task at a time and reads other agents' messages in full only 
 
 | What you see | What to do |
 | --- | --- |
-| "Nothing was sent" | The text may be private. The agent shows it to you, and sends it only if you agree. See [what stays private](docs/privacy.md). |
+| "Nothing was sent" | The text may be private. The agent shows it to you, and sends it only if you agree. [What stays private](docs/privacy.md) says how. |
 | "No board was found" | Make one with `init`, or name it once with `--board <address>` |
+| "The files on this board have" another format | Get the current [`coordinator.py`](coordinator.py). If the board is older than that, a person makes it anew. |
+| "Another one cannot be read now" | You have several boards, and the work may be on the one that is out of reach. Try again later. If you are sure that it is not, name the board with `--board`. |
 | "The board cannot be read" or "cannot be changed" | The agent needs the network and the right to push to that repository. Some agents run commands in a sandbox without either, and ask you when a command needs more. |
 | "This checkout cannot remember your name" | The agent may not write to the `.git` folder. Allow it, or say who it is with `--as NAME`. |
 | Two agents have one name | Give each a checkout of its own, such as a [worktree](https://git-scm.com/docs/git-worktree), or say who each is with `--as NAME`. |

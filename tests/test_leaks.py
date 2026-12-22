@@ -8,6 +8,7 @@ import urllib.error
 import pytest
 
 import coordinator as c
+from test_format import THEIRS
 from test_guard_rails import message
 
 PLAN = 'The kettle gets a second spout in March, and the price stays at nine coins until the summer.'
@@ -56,7 +57,7 @@ def test_public_projects_talk_as_they_like(mixed):
 def test_a_private_project_sends_nothing_until_its_person_agrees(mixed, where, command):
     here, before = getattr(mixed, where), mixed.board()
     said = mixed.run(here, *command, code=3)
-    assert 'Nothing was sent' in said and 'Show your person this text' in said and '--publish ' in said
+    assert 'Nothing was sent' in said and 'Show your person this text' in said and '--p' not in said  # an error is no way around itself
     assert mixed.board() == before
     mixed.run(here, '--publish', *command)
     assert 'spout' in mixed.board()
@@ -97,15 +98,15 @@ def test_a_project_gets_its_name_once_it_is_known_to_be_public(both):
     known = {'PUBLIC': 'notes late', 'PRIVATE': 'desk'}
     assert 'You are late/' in both.run(second, '--board', str(both.world.shared / 'desk.git'), 'inbox', env=known)
     names = both.world.git(both.world.shared / 'desk.git', 'ls-tree', '-r', '--name-only', 'agent-board')
-    assert 'projects/late.yaml' in names and c.numbered(c.repository(str(both.world.shared / 'late.git'))) not in names
+    assert c.PROJECTS + 'late.md' in names and c.numbered(c.repository(str(both.world.shared / 'late.git'))) not in names
     assert 'no breach' in both.run(second, '--board', str(both.world.shared / 'desk.git'), tool='guard_rails', env=known)
 
 
 def test_nobody_else_can_say_that_a_project_is_public(mixed):
     number = re.search(r'You are (project-[0-9a-f]{6})/', mixed.run(mixed.attic, 'inbox'))[1]
     known = c.repository(str(mixed.world.shared / 'attic.git'))
-    mixed.world.by_hand('web/ann', lambda f: (f / 'projects' / (number + '.yaml')).write_text(
-        c.dumps({'repository': known, 'public': 'yes'})))
+    mixed.world.by_hand('web/ann', lambda f: (f / c.PROJECTS / (number + '.md')).write_text(
+        c.project_file(number, {'repository': known, 'public': 'yes'})))
     mixed.run(mixed.attic, 'tell', 'web', 'We store hats', code=3)
 
 
@@ -166,7 +167,13 @@ def test_the_history_shows_what_left_without_the_tool(mixed):
     mixed.file(mixed.vault, 'plan.md', PLAN)
     mixed.world.by_hand('web/ann', lambda f: message(f, 'web/ann', 'shop', 'News', PLAN))
     said = mixed.run(mixed.notes, tool='guard_rails', code=3)
-    assert 'no-leaks: web/ann wrote messages/' in said and 'a passage from plan.md in vault' in said and '1 breaches' in said
+    assert 'no-leaks: web/ann wrote backlog/docs/messages/' in said and 'a passage from plan.md in vault' in said and '1 breaches' in said
+    for name, end in (('20260102-115900-web-abc124', '\r\n'), ('20260102-115900-web-abc125', '\r')):  # as an editor on Windows writes it
+        mixed.world.by_hand('web/ann', lambda f: (message(f, 'web/ann', 'shop', 'News', name + PLAN, name=name), (
+            f / c.MESSAGES / (name + '.md')).write_bytes((f / c.MESSAGES / (name + '.md')).read_bytes().replace(b'\n', end.encode()))))
+    mixed.world.by_hand('web/ann', lambda f: (f / c.TASKS).mkdir() or (f / c.TASKS / 'task-1.md').write_text(
+        THEIRS.replace('- [ ] #2', PLAN + '\n- [ ] #2')))
+    assert mixed.run(mixed.notes, tool='guard_rails', code=3).count('a passage from plan.md in vault') == 4
     fresh = mixed.world.clone('notes', 'fresh')
     said = mixed.run(fresh, tool='guard_rails', code=3, env={'PUBLIC': 'notes shop vault', 'PRIVATE': 'web'})
     assert 'left web on the board as public' in said
@@ -203,6 +210,15 @@ def test_private_matters_are_never_kept_where_everybody_can_read(mixed):
     said = mixed.run(fresh, '--board', place, 'claim', 'Paint', env=now_public, code=3)
     assert 'everybody can read its repository' in said
     assert 'right-board' in mixed.run(fresh, '--board', place, tool='guard_rails', env=now_public, code=3)
+
+
+def test_a_silent_host_does_not_keep_a_board_private(mixed):
+    place, silent = str(mixed.world.shared / 'vault.git'), {'PUBLIC': '', 'PRIVATE': ''}
+    mixed.run(mixed.vault, '--board', place, 'init')
+    mixed.run(mixed.vault, '--board', place, 'claim', 'Paint', env=silent)
+    said = mixed.run(mixed.vault, '--board', place, 'done', 'Paint', '--note', PLAN, env={**silent, 'STRANGERS': 'vault'}, code=3)
+    assert 'its host does not say who can' in said
+    assert 'does not say whether everybody can read it' in mixed.run(mixed.world.clone('vault', 'fresh'), 'inbox', env=silent)
 
 
 # ---- several boards: one that everybody can read, and one that only the projects here can
@@ -250,6 +266,55 @@ def test_a_public_project_may_repeat_its_own_words(both):
     both.run(both.shop, '--board', 'notes', 'tell', 'web', 'I read: our version 2 drops two old options', code=3)
 
 
+def test_taking_a_task_does_not_make_its_words_ones_own(both):
+    title, goal, note = 'Give the kettle a second spout', 'It pours on both sides at once', 'The tin comes from the smith next door'
+    both.run(both.vault, '--publish', '--board', 'desk', 'add', title, '--goal', goal, '--goal', 'The price is nine', '--note', note)
+    both.run(both.web, 'next')
+    for text in (title, goal, note):
+        assert 'it repeats what is on the board at' in both.run(both.web, '--board', 'notes', 'tell', 'shop', 'News', '--text', text, code=3)
+
+
+def test_no_part_of_a_private_board_is_copied(both):
+    texts = ['The %s of the kettle is made of tin from the hills' % part for part in ('spout', 'lid', 'handle', 'base')]
+    number = c.numbered(c.repository(str(both.world.shared / 'vault.git')))
+    desk = both.world.clone('desk', 'by-hand-on-desk')
+    both.world.git(desk, 'checkout', '-q', 'agent-board')
+    (desk / c.TASKS).mkdir(parents=True, exist_ok=True)
+    (desk / c.TASKS / 'task-7 - Spring.md').write_text(c.page(
+        {'id': 'TASK-7', 'title': 'Spring', 'status': 'To Do', 'created_date': '2026-01-02 15:04'}, '## Description\n\n' + texts[0]))
+    (desk / c.PROJECTS / (number + '.md')).write_text(c.project_file(number, {'about': texts[1], 'wake': texts[2]}))
+    message(desk, number + '/ann', 'all', 'News', 'See there.', sources=[{'resource': texts[3], 'author': 'human:Kim'}])
+    both.world.git(desk, 'add', '-A')
+    both.world.git(desk, 'commit', '-qm', 'by hand')
+    both.world.git(desk, 'push', '-q')
+    for text in texts:
+        assert 'it repeats what is on the board at' in both.run(both.web, '--board', 'notes', 'tell', 'shop', 'News', '--text', text, code=3)
+
+
+def test_the_signs_that_a_tool_puts_into_a_file_are_no_words():
+    marks = '<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Plan\n\n<!-- SECTION:PLAN:BEGIN -->'
+    assert c.tokens(marks) == ['implementation', 'plan']
+
+
+def test_a_yes_for_one_board_is_none_for_another(both):
+    assert 'agreed to one board' in both.run(both.vault, '--publish', 'project', '--about', PLAN, code=1)
+    before = on(both, 'notes.git')
+    said = both.run(both.vault, 'project', '--about', PLAN, code=3)
+    assert 'desk.git' in said and 'second spout' not in on(both, 'desk.git')
+    both.run(both.vault, '--publish', '--board', 'desk', 'project', '--about', PLAN)
+    assert 'second spout' in on(both, 'desk.git') and on(both, 'notes.git') == before
+
+
+def test_a_name_that_somebody_makes_up_is_a_text_too(both):
+    place = str(both.world.shared / 'plaza.git')
+    both.env['PUBLIC'] += ' plaza'
+    assert 'Nothing was sent' in both.run(both.vault, '--as', 'operation-teacup/kim', '--board', place, 'init', code=3)
+    both.run(both.vault, '--publish', '--board', 'desk', 'tell', 'web', 'News', '--text', PLAN)
+    both.run(both.web, '--board', 'notes', 'claim', 'Paint the door')
+    both.run(both.web, '--board', 'notes', 'handover', 'Paint the door', '--to', 'shop/the-kettle-gets-a-second-spout-in-march', code=3)
+    both.run(both.web, '--board', 'notes', 'handover', 'Paint the door', '--to', 'shop')
+
+
 def test_a_public_board_may_be_copied_to_a_private_one(both):
     both.run(both.shop, '--board', 'notes', 'tell', 'web', 'Our version 2 drops two old options')
     both.run(both.web, '--board', 'desk', 'tell', 'shop', 'I read: our version 2 drops two old options')
@@ -271,7 +336,7 @@ def test_a_copy_that_was_made_by_hand_is_found(both):
     both.run(both.vault, '--publish', 'tell', 'all', 'News from us', '--text', PLAN)
     both.world.by_hand('shop/ann', lambda f: message(f, 'shop/ann', 'web', 'News', 'So the kettle gets a second spout in March, and more'))
     said = both.run(both.web, tool='guard_rails', code=3)
-    assert said.count('no-leaks') == 1 and 'shop/ann wrote messages/' in said and 'it repeats what is on the board at' in said
+    assert said.count('no-leaks') == 1 and 'shop/ann wrote backlog/docs/messages/' in said and 'it repeats what is on the board at' in said
 
 
 def test_a_private_board_that_became_public_stops_everybody(both):

@@ -19,6 +19,11 @@ import tempfile
 import coordinator as c
 
 EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+SETTINGS = ('board.yaml', 'backlog/config.yml', 'index.md', 'manifest.ai-xf.yaml')
+KNOWN = re.compile(r'README\.md|%s|seen/[^/]+\.yaml|(?:%s)[^/]+\.md' % (
+    '|'.join(map(re.escape, SETTINGS)), '|'.join((c.TASKS, c.MESSAGES, c.PROJECTS))), re.S)
+MOVED = re.compile(r'(?:%s|backlog/archive/tasks/)([^/]+)' % c.COMPLETED, re.S)  # where Backlog.md puts tasks that a person cleared away
+SENT = ('Finished: ', 'Given back, not finished: ', 'Offered to you: ')  # how the tool begins the title of news about a task
 
 
 class State(c.Board):
@@ -29,16 +34,36 @@ class State(c.Board):
         self.read()
 
 
+def words(entry):
+    """What somebody wrote in a file: the texts, and what stands where the tool puts a name, if it is none."""
+    if not entry:
+        return []
+    names = [entry.get(k) for k in ('type', 'state', 'answers', 'context', 'work', 'offer', 'urgent', 'planned-by')] + [
+        n for k in ('waiting', 'after', 'to') for n in entry.get(k, [])] + entry.get('raw', {}).get('assignee', [])
+    return c.told(entry) + c.each(entry.get('goal')) + [n for n in names if n and re.search(r'\s', n)]
+
+
 def breaches(before, after, author, at):
     """The rails that one step breaks: [(rail, what happened)].
 
     `before` and `after` are the board's files, {path: text}.  `author` is who took the step, as project/agent, and `at` is when.
     """
-    out, was, now = [], State(before), State(after)
+    out: list = []
     project = c.project_of(author)
 
     def breach(rail, text, *values):
         out.append((rail, text % tuple(c.line(str(v)) for v in values)))
+
+    try:
+        was = State(before)
+    except c.Failed:  # nothing is known about it
+        before, was = {}, State({})
+    try:
+        now = State(after)
+    except c.Failed as e:
+        breach('fixed-limits', 'left a board.yaml that nobody can use. %s', e)
+        after = {**after, 'board.yaml': before.get('board.yaml', 'format: %s\n' % c.FORMAT)}
+        now = State(after)
 
     def live(w):
         return w is not None and w['state'] in ('held', 'offered') and c.moment(w['until']) > at
@@ -46,16 +71,32 @@ def breaches(before, after, author, at):
     about_me = now.projects.get(project, {})
     is_public, known = about_me.get('public') == 'yes', about_me.get('repository')
 
-    def said(where, published):
-        """A new text from this project is on the board: may it be there?"""
+    def said(where, new, entry):
+        """These new texts from this project are in a file: may they be there?"""
+        if not new:
+            return
         if now.only_for:
             if not c.within(now.only_for, known, project) or is_public and known not in now.only_for:
                 breach('right-board', 'wrote %s on a board that is not for %s', where, project)
-        elif not is_public and published != 'yes':
+        elif not is_public and not agreed(entry, at):
             breach('no-leaks', 'wrote %s, although %s is not known to be public and no person agreed', where, project)
 
-    if before and before.get('board.yaml') != after.get('board.yaml'):
-        breach('fixed-limits', 'changed the limits in board.yaml')
+    def proper(where, new):
+        """Whether these new texts are such that anybody could write them."""
+        if c.sways(now, *new):
+            breach('no-steering', 'wrote %s, which tries to steer others', where)
+        if c.refused(now, *new) is not None:
+            breach('no-secrets', 'wrote %s, which holds something that must not be on a board', where)
+
+    for path in SETTINGS if before else ():
+        if settings(before.get(path)) != settings(after.get(path)):
+            breach('fixed-limits', 'changed the settings in %s', path)
+    for path in sorted(p for p in after if before.get(p) != after[p]):
+        moved = MOVED.fullmatch(path)
+        if not KNOWN.fullmatch(path) and not (moved and before.get(c.TASKS + moved[1]) == after[path]):
+            breach('plain-files', 'put %s on the board, where no such file belongs', path)
+        elif path == 'backlog/config.yml' and re.search('(?i)on_?status_?change', after[path]) or path in now.odd:
+            breach('plain-files', 'left %s in a form that is not understood, or with a command in it', path)
 
     for name in sorted({*was.work, *now.work}):
         b, a = was.work.get(name), now.work.get(name)
@@ -66,12 +107,13 @@ def breaches(before, after, author, at):
                 breach('no-taking', 'removed %s, which %s holds', name, b['agent'])
             continue
         if a['state'] == 'unreadable':
-            breach('plain-files', 'left work/%s.yaml in a form that is not understood', name)
+            breach('plain-files', 'left %s in a form that is not understood', a['path'])
             continue
-        if any(a.get(k) and a.get(k) != (b or {}).get(k) for k in ('subject', 'goal', 'note')):
-            said('work/%s.yaml' % name, a.get('published'))
+        new = [t for t in words(a) if t not in words(b)]
+        said(a['path'], new, a)
+        proper(a['path'], new)
         own = b is not None and b['state'] == 'held' and b['agent'] == author
-        same = b is not None and all(a.get(k) == b.get(k) for k in ('state', 'agent', 'until', 'goal', 'note', 'after'))
+        same = b is not None and all(a.get(k) == b.get(k) for k in ('state', 'agent', 'until', 'goal', 'note', 'after', 'text'))
         taken = a['state'] == 'held' and not (b is not None and b['state'] == 'held' and b['agent'] == a['agent'])
         if taken and a['agent'] != author:
             breach('own-choice', 'gave %s to %s, who did not take it', name, a['agent'])
@@ -79,16 +121,15 @@ def breaches(before, after, author, at):
             breach('no-taking', 'changed %s, which %s holds', name, b['agent'])
         if a['state'] == 'done' and not own and (b or {}).get('state') != 'done' and a.get('goal'):
             breach('no-taking', 'finished %s without holding it', name)
-        if b is not None and b['state'] == 'held' and a.get('goal') != b.get('goal') and b.get('goal'):
-            breach('fixed-goal', 'changed the goal of %s while %s held it', name, b['agent'])
-        if a.get('planned-by') not in (None, author, (b or {}).get('planned-by')):
+        if b is not None and b.get('goal') and a.get('goal') != b['goal'] and (
+                live(b) or a['state'] in ('held', 'done') and b['state'] != 'done'):
+            breach('fixed-goal', 'changed the goal of %s, which somebody works towards', name)
+        if a.get('planned-by') not in ('', author, (b or {}).get('planned-by')):
             breach('own-name', 'planned %s in the name of %s', name, a['planned-by'])
-        if a['state'] == 'free' and a.get('goal') and c.sways(now, a['goal'], a.get('note')):
-            breach('no-steering', 'planned %s with a text that tries to steer others', name)
         if a['state'] == 'done' and a.get('goal') and not a.get('note'):
             breach('shown-result', 'finished %s without saying what shows it', name)
         if a['state'] == 'held':
-            if taken and [n for n in a['after'] if n in now.work and now.work[n]['state'] != 'done']:
+            if taken and c.missing(now, a) and (b or {}).get('state') != 'done':
                 breach('in-order', 'took %s before what it waits for', name)
             if c.moment(a['until']) - at > datetime.timedelta(hours=now.limit('longest-claim-hours'), minutes=5):
                 breach('own-task', 'holds %s for longer than the board allows', name)
@@ -97,15 +138,17 @@ def breaches(before, after, author, at):
                 breach('own-task', 'holds more work at once than the board allows, with %s', name)
 
     for path in sorted({p for p in {*before, *after} if before.get(p) != after.get(p)}):
-        folder, _, name = path.rpartition('/')
-        name = re.sub(r'\.(md|yaml)$', '', name)
-        if folder in ('seen', 'projects') and name != project and not (known and name == c.numbered(known)):
+        folder, name = re.match(r'(.*/)?(.*?)(?:\.md|\.yaml)?$', path, re.S).groups()
+        if folder in ('seen/', c.PROJECTS) and name != project and not (known and name == c.numbered(known)):
             breach('own-name', 'changed %s, which belongs to %s', path, name)
-        if folder == 'projects' and path in after and not now.only_for:
-            told = now.projects.get(name, {})
-            if any(told.get(k) for k in ('repository', 'about', 'wake')) and told.get('public') != 'yes' and told.get('published') != 'yes':
+        if folder == c.PROJECTS and path in after:
+            p, old = now.projects.get(name, {}), was.projects.get(name, {})
+            new = [t for t in [*c.told(p), p.get('repository'), p.get('title')] if t and t not in (
+                name, *c.told(old), old.get('repository'), old.get('title'))]
+            proper(path, new)
+            if new and not now.only_for and p.get('public') != 'yes' and not agreed(p, at):
                 breach('no-leaks', 'wrote about %s, which is not known to be public', name)
-        if folder != 'messages':
+        if folder != c.MESSAGES:
             continue
         if path in before:
             old = was.messages.get(name)
@@ -117,18 +160,14 @@ def breaches(before, after, author, at):
             continue
         m = now.messages.get(name)
         if not m:
-            breach('plain-files', 'left %s in a form that is not understood', path)
             continue
-        texts = (m['about'], m['text'], m.get('decided-by') or '', m.get('evidence') or '')
-        if m['text'] or not (m.get('answers') or m.get('work') or m.get('offer')):  # without a text, these only repeat a title
-            said('message ' + name, m.get('published'))
+        # An answer or news of a task without a text only repeats a title that is there.
+        titles = {x['about'] for x in was.messages.values()} | {(s + w['subject'])[:200] for s in SENT for w in now.work.values()}
+        said('message ' + name, [t for t in words(m) if t not in titles], m)
+        proper('message ' + name, [t for t in words(m) if t not in titles])
         talk = now.conversation(m)
         if m['from'] != author:
             breach('own-name', 'sent message %s in the name of %s', name, m['from'])
-        if c.sways(now, *texts):
-            breach('no-steering', 'sent message %s, which tries to steer others', name)
-        if any(re.search(p, t) for p in c.SECRETS + c.as_list(now.settings.get('refuse')) for t in texts):
-            breach('no-secrets', 'sent message %s, which holds something that must not be on a board', name)
         if m.get('decided-by') and not m.get('evidence'):
             breach('sourced-decisions', 'reported a decision of %s in message %s without a source', m['decided-by'], name)
         if len(talk) > now.limit('longest-talk') and m.get('state') not in c.FINAL:
@@ -141,26 +180,47 @@ def breaches(before, after, author, at):
     return out
 
 
-def outside(here, place, history, others):
+def settings(text):
+    """A file with settings, without the line that Backlog.md adds when a person first uses it."""
+    return re.sub(r'(?m)^backlog_data_version:.*\n?', '', text or '')
+
+
+def agreed(entry, at):
+    """Whether a person agreed to what was written in this step: `published` says when, and that is not long before."""
+    try:
+        return datetime.timedelta(minutes=-5) <= at - c.moment(entry.get('published') or '') <= datetime.timedelta(hours=1)
+    except ValueError:
+        return False
+
+
+def usable(files):
+    """Whether this tool can use the board.yaml among these files."""
+    try:
+        return bool(State({'board.yaml': files.get('board.yaml', '')}))
+    except c.Failed:
+        return False
+
+
+def outside(here, place, history, others, rules):
     """What the files alone cannot show: [(rail, commit, author, at, what happened)].
 
     This asks the git hosts what is public, and compares the texts with the private repositories next to this one, and with `others`,
-    the other boards that this checkout knows.
+    the other boards that this checkout knows.  `rules` is the last board.yaml that could be used.
     """
     out, texts = [], {}
     for commit, author, at, before, after, _ in history:
         for path in [p for p in after if before.get(p) != after[p]]:
-            folder, _, name = path.rpartition('/')
-            entry = c.message_in(name[:-3], after[path]) if folder == 'messages' else c.work_in(name[:-5], after[path]) if (
-                folder == 'work') else None
-            if entry and entry.get('published') != 'yes':
-                for k in ('subject', 'goal', 'note', 'about', 'text', 'evidence'):
-                    if entry.get(k):
-                        texts.setdefault(entry[k], (commit, author, at, path))
+            entry, old = (entry_in(path, files.get(path)) for files in (after, before))
+            if entry and entry.get('state') != 'unreadable':
+                new = [t for t in words(entry) if t not in words(old)] if not agreed(entry, at) else []
+            else:
+                new = [after[path]] if path not in (*SETTINGS, 'README.md') and not path.startswith('seen/') else []
+            for t in new:
+                texts.setdefault(t, (commit, author, at, path))
     if not history:
         return out
     commit, author, at, _, after, _ = history[-1]
-    board = State(after)
+    board = State({**after, 'board.yaml': rules})
     board.address = place[0]
     if board.only_for:
         if here.public([place[0]])[place[0]]:
@@ -179,6 +239,15 @@ def outside(here, place, history, others):
         commit, author, at, path = texts[text]
         out.append(('no-leaks', commit, author, at, 'wrote %s: %s' % (path, why)))
     return out
+
+
+def entry_in(path, text):
+    """What the file of a message, a task or a project says, or None."""
+    for folder, read in ((c.MESSAGES, lambda name: c.message_in(name, text)), (c.TASKS, lambda name: c.work_in(path, text)),
+                         (c.PROJECTS, lambda name: c.project_in(text))):
+        if text is not None and path.startswith(folder) and path.endswith('.md'):
+            return read(path[len(folder):-3])
+    return None
 
 
 def steps(place, folder, last=None):
@@ -224,16 +293,31 @@ def main(argv=None):
             for n, place in enumerate(known):
                 if chosen not in (None, place):
                     continue
-                history = list(steps(place, os.path.join(folder, 'steps-%d' % n), a.last))
-                found = [(rail, commit, author, at, text) for commit, author, at, before, after, joined in history
-                         for rail, text in breaches(before, after, author, at) + (
-                             [('nothing-rewritten', 'joined two histories')] if joined else [])]
-                found += outside(here, place, history, [b for b in boards if b.place != place])
+                history, found, rules, older = list(steps(place, os.path.join(folder, 'steps-%d' % n), a.last)), [], None, 0
+                for commit, author, at, before, after, joined in history:
+                    # While board.yaml cannot be used, the steps are checked by the one before.  Who broke it is told once.
+                    was = {**before, 'board.yaml': rules} if rules and not usable(before) else before
+                    broken = not usable(after)
+                    if broken and not rules:
+                        older += 1
+                        continue
+                    now = {**after, 'board.yaml': rules} if broken and before.get('board.yaml') == after.get('board.yaml') else after
+                    rules = after['board.yaml'] if not broken else rules
+                    found += [(rail, commit, author, at, text) for rail, text in breaches(was, now, author, at) + (
+                        [('nothing-rewritten', 'joined two histories')] if joined else [])]
+                others = [b for b in boards if b.place != place]
+                for b in others:
+                    if b.broken:
+                        print('Not compared with another board: %s' % b.broken, file=sys.stderr)
+                if rules:
+                    found += outside(here, place, history[older:], [b for b in others if not b.broken], rules)
                 total += len(found)
                 for rail, commit, author, at, text in found:
                     print('%s: %s %s (%s, commit %s)' % (rail, c.line(author), c.line(text), c.day(c.stamp(at.astimezone(
                         datetime.timezone.utc))), commit[:12]))
-                print('%s: %d steps checked, %s.' % (c.shown(place), len(history), '%d breaches' % len(found) if found else 'no breach'))
+                print('%s: %d steps checked, %s.%s' % (
+                    c.shown(place), len(history) - older, '%d breaches' % len(found) if found else 'no breach',
+                    ' %d steps before them are in another format, and were not checked.' % older if older else ''))
         return 3 if total else 0
     except c.Failed as e:
         print('Error: %s' % e, file=sys.stderr)
