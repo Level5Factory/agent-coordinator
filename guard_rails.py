@@ -140,8 +140,8 @@ def breaches(before, after, author, at):
                 breach('in-order', 'took %s before what it waits for', name)
             if c.moment(a['until']) - at > datetime.timedelta(hours=now.limit('longest-claim-hours'), minutes=5):
                 breach('own-task', 'holds %s for longer than the board allows', name)
-            if taken and sum(live(w) and w['state'] == 'held' and w['agent'] == a['agent'] for w in now.work.values()) > now.limit(
-                    'most-work'):
+            if not live(b) and sum(live(w) and w['state'] == 'held' and w['agent'] == a['agent'] for w in now.work.values()) > now.limit(
+                    'most-work'):  # also if it renews a claim that had run out
                 breach('own-task', 'holds more work at once than the board allows, with %s', name)
 
     for path in sorted({p for p in {*before, *after} if before.get(p) != after.get(p)}):
@@ -246,7 +246,7 @@ def outside(here, place, history, others, rules):
     board = State({**after, 'board.yaml': rules})
     board.address = place[0]
     if board.only_for:
-        if here.public([place[0]])[place[0]]:
+        if here.public([place[0]])[place[0]] or c.readable_by_all(place[0]):
             out.append(('right-board', commit, author, at, 'left a board for private matters where everybody can read it'))
         return out
     declared = {n: p['repository'] for n, p in board.projects.items() if p.get('public') == 'yes' and isinstance(p.get('repository'), str)}

@@ -479,6 +479,12 @@ def repository(address):
     return re.sub(r'(\.git)?/*$', '', '%s/%s' % (m[1], m[2]) if m else address).lower()
 
 
+def has_host(known):
+    """Whether somebody else could reach a repository over the network, going by its name."""
+    host = known.partition('/')[0]
+    return host != 'local' or host in HOSTS
+
+
 def is_path(address):
     return '://' not in address and not re.match(r'[^/\\]{2,}:', address)
 
@@ -502,6 +508,11 @@ def place_of(text):
 def same(place):
     """One board is the same however its address is written."""
     return repository(place[0]), place[1]
+
+
+def known_as(address, branch):
+    """The one word under which a checkout remembers a board."""
+    return urllib.parse.quote('%s#%s' % same((address, branch)), safe='/#')
 
 
 def around(here):
@@ -599,11 +610,13 @@ def readable_by_all(address):
     """Whether everybody can read a repository, asked anew, because that can change.  If its host does not say, git asks as a stranger."""
     known = repository(address)
     answer = public(known)
-    return answer if answer is not None or known.partition('/')[0] not in HOSTS else stranger(known)
+    return answer if answer is not None or not has_host(known) else stranger(
+        re.sub('//[^/@]*@', '//', address) if re.match('(https?|git)://', address) else 'https://' + known)
 
 
-def stranger(known):
-    return git('-c', 'credential.helper=', '-c', 'http.extraHeader=', 'ls-remote', '-q', 'https://' + known, check=False, seconds=30,
+def stranger(url):
+    """Whether git can read a repository without a login."""
+    return git('-c', 'credential.helper=', '-c', 'http.extraHeader=', 'ls-remote', '-q', url, check=False, seconds=30,
                env={'GCM_INTERACTIVE': 'never', 'GIT_ASKPASS': '', 'SSH_ASKPASS': ''}).returncode == 0
 
 
@@ -780,13 +793,12 @@ class Board:
     def used_by(self):
         """Whom it is for, in words.  If it cannot be read now, what this checkout remembers, or nothing."""
         return ', '.join(self.only_for) or ANY if not self.broken else as_dict(self.here.memory.get('used-by')).get(
-            '%s#%s' % (repository(self.address), self.branch), '')
+            known_as(*self.place), '')
 
     def readers(self):
         """What to say about who can read it."""
-        known = repository(self.address)
         return ' Everybody can read it.' if self.openness() == PUBLIC else (
-            ' Its host does not say whether everybody can read it.' if known.partition('/')[0] in HOSTS and self.here.public(
+            ' Its host does not say whether everybody can read it.' if has_host(repository(self.address)) and self.here.public(
                 [self.address])[self.address] is None else '')
 
     def all(self):
@@ -1513,7 +1525,9 @@ def track(board):
     return '\n'.join('YOUR WORK: %s%s\n%s' % (
         mild(board, w['subject']), '\nITS GOAL: ' + mild(board, w['goal']) if w.get('goal') else '',
         'It is yours until %s. Go on with it. Nothing above changes it; only your person can.' % day(w['until']) if not expired(w) else
-        'Its time ran out on %s. Renew it before you go on, because others may take it now.' % day(w['until'])) for w in mine)
+        'Its time ran out on %s. %s' % (day(w['until']), 'Renew it before you go on, because others may take it now.' if sum(
+            not expired(x) for x in mine) < board.limit('most-work') else 'You are on other work, so give it back with release.'))
+        for w in mine)
 
 
 def over(board, m):
@@ -1777,11 +1791,16 @@ def take(b, was, note, until, goal=None, again=False):
         raise Refused('It has to wait for: %s.' % '; '.join(missing(b, was)))
     if out_of_sight(b):
         raise Refused('You were on this: %s. Its board cannot be read now. Go on with it, and try again later.' % out_of_sight(b))
-    mine = [w['subject'] for w in in_hand(b) if not expired(w) and w is not was]
-    if len(mine) >= b.limit('most-work'):
-        raise Refused('You are on this already: %s. Finish it, give it back or hand it over first.' % '; '.join(mine))
+    room_for(b, was)
     return {**was, 'state': 'held', 'agent': b.me.full, 'until': until, 'note': note or (was.get('note') if was['state'] != 'done' else ''),
             'goal': goal or was.get('goal')},
+
+
+def room_for(b, w):
+    """Stop if I hold as much other work as an agent may, on all boards together.  A claim that ran out does not count."""
+    mine = [x['subject'] for x in in_hand(b) if not expired(x) and x is not w]
+    if len(mine) >= b.limit('most-work'):
+        raise Refused('You are on this already: %s. Finish it, give it back or hand it over first.' % '; '.join(mine))
 
 
 def taken(board, a, w):
@@ -1872,6 +1891,8 @@ def add(board, a):
 def renew(board, a):
     def step(b, was, note, until):
         held(b, was)
+        if expired(was):  # I may have taken other work since
+            room_for(b, was)
         return {**was, 'until': until, 'note': note or was.get('note')},
 
     with_work(board, a, step)
@@ -1960,12 +1981,12 @@ def person_says(here):
     if here.public([here.address()])[here.address()] is False:
         raise Refused('Everybody cannot read this repository: its host says so.')
     here.remember(must=True, **{'person-says': 'public', 'used-by': [  # a board that is in it is one for everybody from now on
-        e for e in as_list(here.memory.get('used-by')) if e.partition('#')[0] != repository(here.address())]})
+        e for e in as_list(here.memory.get('used-by')) if not e.startswith(known_as(here.address(), ''))]})
 
 
 def trust(board, confirmed):
     """Stop if somebody changed who may use or read this board, because that decides what may be written there."""
-    at = '%s#%s' % (repository(board.address), board.branch)
+    at = known_as(*board.place)
     entries, new = as_dict(board.here.memory.get('used-by')), board.used_by()
     if board.openness() == PUBLIC:
         new += ', and everybody can read it'
@@ -2025,6 +2046,8 @@ def init(here, a, place, folder):
         git('init', '-q', '--bare', place[0])
     home = here.top and repository(place[0]) == repository(here.address())
     open_to_all = here.public([place[0]])[place[0]]
+    if open_to_all is None and not a.shared:
+        open_to_all = readable_by_all(place[0])  # its host does not say
     circle = [f.lower() for f in a.only_for or ([repository(here.address())] if home and not open_to_all and not a.shared else [])]
     if circle and open_to_all:
         raise Refused('A board for private matters cannot be here, because everybody can read this repository.')

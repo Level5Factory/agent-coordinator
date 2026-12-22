@@ -1,5 +1,6 @@
 """Work on a board that people, other tools and mistakes had a hand in: nothing is lost, taken twice, or stops the others."""
 import datetime
+import re
 import sys
 
 import pytest
@@ -305,3 +306,19 @@ def test_whoever_only_looks_at_a_board_does_not_join_it(world):
     shop = world.project('shop', folder='apart/shop')
     assert 'no breach' in world.run(shop, '--board', str(world.shared / 'notes.git'), tool='guard_rails.py')
     assert 'No board was found' in world.run(shop, 'inbox', code=1)
+
+
+def test_a_claim_that_ran_out_is_not_renewed_on_top_of_other_work(three):
+    three.run(three.shop, 'claim', 'Paint the door')
+    path, holder = c.TASKS + 'task-paint-the-door.md', me(three, three.shop)
+
+    def run_out(folder):
+        text = (folder / path).read_text(encoding='utf-8')
+        (folder / path).write_text(re.sub('until: .*', 'until: "%s"' % ago(hours=1), text), encoding='utf-8')
+    three.by_hand(holder, run_out)
+    assert 'Renew it before you go on' in three.run(three.shop, 'inbox')
+    said = three.run(three.shop, 'claim', 'Paint the wall')
+    assert 'You are on other work, so give it back' in said and 'Renew it' not in said
+    assert 'You are on this already: Paint the wall' in three.run(three.shop, 'renew', 'Paint the door', code=3)
+    three.run(three.shop, 'release', 'Paint the door')
+    three.run(three.shop, 'renew', 'Paint the wall')

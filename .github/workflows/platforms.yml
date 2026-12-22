@@ -29,5 +29,5 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install pytest pyyaml==6.0.3 pytest-xdist
+      - run: python -m pip install pytest==8.4.2 pytest-xdist==3.8.0 pyyaml==6.0.3 # the last ones for Python 3.9
       - run: python -m pytest -q -n 4 ${{ matrix.tests }}

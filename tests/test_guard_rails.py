@@ -152,6 +152,8 @@ WEB = c.project_file('web', {'repository': 'host/acme/web', 'public': 'yes'})  #
 BAD = [
     ('own-choice', FREE, {DOOR: work(goal='It is green')}, 'web/bob'),
     ('own-task', {DOOR: work()}, {DOOR: work(), WALL: work(title='Paint the wall')}, 'shop/ann'),
+    ('own-task', {DOOR: work(until='2026-01-02T11:30:00Z'), WALL: work(title='Paint the wall')},
+     {DOOR: work(), WALL: work(title='Paint the wall')}, 'shop/ann'),  # it renews what had run out, and is on other work
     ('own-task', FREE, {DOOR: work(goal='It is green', until='2027-01-02T15:00:00Z')}, 'shop/ann'),
     ('fixed-goal', HELD, {DOOR: work(goal='It is blue')}, 'shop/ann'),
     ('no-taking', HELD, {DOOR: work(agent='web/bob', goal='It is green')}, 'web/bob'),

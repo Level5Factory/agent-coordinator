@@ -1,6 +1,7 @@
 """Nothing private leaves a project unless its person agrees: it is stopped before it is sent, and the check of the history finds it."""
 import io
 import json
+import pathlib
 import re
 import sys
 import types
@@ -454,6 +455,34 @@ def test_a_private_board_that_became_public_stops_everybody(both):
     assert 'was for any project, and now it is for any project, and everybody can read it' in said
 
 
+def test_a_host_that_does_not_say_is_tried_as_a_stranger(monkeypatch):
+    asked: list = []
+    monkeypatch.setattr(c, 'stranger', lambda url: asked.append(url) or True)
+    for address in ('git@git.example.com:acme/notes.git', 'https://me:pw' + '@git.example.com:8443/acme/notes', 'git://git.example.com/notes'):
+        assert c.readable_by_all(address)
+    assert not c.readable_by_all('/srv/notes.git')
+    assert asked == ['https://git.example.com/acme/notes', 'https://git.example.com:8443/acme/notes', 'git://git.example.com/notes']
+
+
+def test_a_private_board_cannot_be_on_an_unknown_host_that_shows_it_to_everybody(world, tmp_path):
+    """The host is git.example.com, reached with ssh, which is a program of this test.  Over https it shows only the repository `open`."""
+    ssh = tmp_path / 'ssh.py'
+    ssh.write_text('import os, shlex, subprocess, sys\ndo, path = shlex.split(sys.argv[-1])\nsys.exit(subprocess.run('
+                   '["git", do[4:], os.path.join(%r, os.path.basename(path))]).returncode)\n' % str(world.shared), encoding='utf-8')
+    known = {'GIT_SSH_COMMAND': '"%s" "%s"' % (pathlib.Path(sys.executable).as_posix(), ssh.as_posix()), 'GIT_SSH_VARIANT': 'ssh',
+             'https_proxy': 'http://127.0.0.1:9'}  # no test reaches a real host
+    for name in ('open', 'shut'):
+        world.git(world.project(name), 'remote', 'set-url', 'origin', 'git@git.example.com:acme/%s.git' % name)
+    world.git(world.work, 'config', '--global', 'url.%s.insteadOf' % (world.shared / 'open.git').as_posix(),
+              'https://git.example.com/acme/open')
+    said = world.run(world.work / 'open', 'init', '--only-for', 'git.example.com/*', env=known, code=3)
+    assert 'A board for private matters cannot be here' in said
+    assert 'Any project may use it' in world.run(world.work / 'open', 'init', env=known)
+    assert 'Only these projects may use it' in world.run(world.work / 'shut', 'init', env=known)
+    said = world.run(world.work / 'shut', 'claim', 'Paint the door', env=known)
+    assert 'Its host does not say whether everybody can read it' in said
+
+
 # ---- who may use a board
 def test_a_change_of_who_may_use_a_board_stops_everybody(three):
     three.run(three.web, 'tell', 'shop', PLAN)
@@ -462,6 +491,18 @@ def test_a_change_of_who_may_use_a_board_stops_everybody(three):
     assert 'was for local/*, lab, and now it is for any project' in said
     three.run(three.web, '--board', str(three.shared / 'notes.git'), 'inbox')
     three.run(three.web, 'inbox')
+
+
+def test_a_board_with_a_space_in_its_address_is_remembered(world):
+    notes = world.project('our notes')
+    world.run(notes, 'init', '--only-for', 'local/*')
+    world.run(world.project('web'), 'inbox')
+    here = world.work.parent / 'by-hand'
+    world.git(world.work, 'clone', '-q', '-b', 'agent-board', str(world.shared / 'our notes.git'), str(here))
+    (here / 'board.yaml').write_text((here / 'board.yaml').read_text().replace('"local/*"', ''))
+    world.git(here, 'commit', '-qam', 'by hand')
+    world.git(here, 'push', '-q')
+    assert 'was for local/*, and now it is for any project' in world.run(world.work / 'web', 'tell', 'our-notes', 'Hello', code=3)
 
 
 # ---- another check in between, such as a verifier
