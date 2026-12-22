@@ -4,7 +4,8 @@
     guard_rails.py [--board ADDRESS] [--last N]          all boards that coordinator.py finds from here, or only that one
 
 coordinator.py holds the rails while an agent uses it.  This looks at what really happened, so it also finds what somebody did
-with another tool or by hand.  It lists each breach with its commit.  Exit status: 0 none, 1 an error, 2 wrong usage, 3 breaches.
+with another tool or by hand.  It lists each breach with its commit.  Exit status: 0 none, 1 an error, so that something was not
+checked, 2 wrong usage, 3 breaches.
 
 `breaches` is the check itself.  It reads and writes nothing, so another tool can call it on each step.
 The rails, one by one: docs/guard-rails.md.
@@ -105,8 +106,8 @@ def breaches(before, after, author, at):
     renamed = {name: names[w['id']] for name, w in now.work.items() if name not in was.work and names.get(w['id'], name) not in now.work}
     for name in sorted({*was.work, *now.work}):
         b, a = was.work.get(renamed.get(name, name)), now.work.get(name)
-        if a == b:
-            continue
+        if a == b or a and b and a['state'] != 'unreadable' and a['path'] == b['path'] and before.get(a['path']) == after.get(a['path']):
+            continue  # also if a new limit makes something else of the same file
         # The files name other work by its id.  A new title there is no change here.
         waits = [w and [state.work[n]['id'] if n in state.work else n for n in w['after']] for state, w in ((was, b), (now, a))]
         if a and b and waits[0] == waits[1] and a == {**b, 'after': a['after']}:
@@ -167,7 +168,7 @@ def breaches(before, after, author, at):
             if path in after:
                 breach('nothing-rewritten', 'changed message %s after it was sent', name)
             elif old and at - max(c.moment(m['sent']) for m in was.conversation(old)) < datetime.timedelta(
-                    days=was.limit('keep-days'), minutes=-5):
+                    days=min(was.limit('keep-days'), was.limit('keep-open-days')), minutes=-5):
                 breach('nothing-rewritten', 'removed message %s before its time', name)
             continue
         m = now.messages.get(name)
@@ -283,7 +284,7 @@ def outside(here, place, history, others, rules):
     own = {t for t, (_, author, _, _) in texts.items() if c.project_of(author) in ours}
     board.me = c.Me('', '', mine if c.within(board.only_for, *ours) else '')  # a private board can be for a project by its name
     order = {t: n for n, t in enumerate(texts)}
-    for text, why in sorted(hits + c.private_in(here, board, list(texts), own), key=lambda hit: order[hit[0]]):
+    for text, why in sorted({*hits, *c.private_in(here, board, list(texts), own)}, key=lambda hit: (order[hit[0]], hit[1])):
         commit, author, at, path = texts[text]
         out.append(('no-leaks', commit, author, at, 'wrote %s: %s' % (path, why)))
     return out
@@ -332,50 +333,59 @@ def time_of(seconds):
 
 
 def main(argv=None):
+    c.say_anything()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--board', metavar='ADDRESS')
     ap.add_argument('--last', type=int, metavar='N', help='only the last N steps')
     a = ap.parse_args(argv)
     try:
-        here, total, plain = c.Here(), 0, State({'board.yaml': 'format: %s\n' % c.FORMAT})
+        here, total, missed, plain = c.Here(), 0, 0, State({'board.yaml': 'format: %s\n' % c.FORMAT})
         known, chosen = c.places(here, a.board)
         with tempfile.TemporaryDirectory(prefix='agent-board-') as folder:
             boards = [c.Board(p, os.path.join(folder, str(n)), lambda board: c.Me('nobody', 'nobody'), here) for n, p in enumerate(known)]
+            whole: dict = {}
             for b in boards:
                 b.look()
-            whole = {b.place: list(steps(b.place, b.folder + '-steps')) for b in boards if not b.broken}
-            for b in boards:
+                try:
+                    whole.update({} if b.broken else {b.place: list(steps(b.place, b.folder + '-steps'))})
+                except c.Failed as e:
+                    b.broken = str(e)
                 b.first = first_there(whole.get(b.place, []))
             for place in known:
                 if chosen not in (None, place):
                     continue
-                history, found, rules, older = whole.get(place) or list(steps(place, os.path.join(folder, 'steps'))), [], None, 0
-                history = history[-a.last if a.last else 0:]
-                for commit, author, at, before, after, odd in history:
-                    # While board.yaml cannot be used, the steps are checked by the one before.  Who broke it is told once.
-                    was = {**before, 'board.yaml': rules} if rules and not usable(before) else before
-                    broken = not usable(after)
-                    if broken and not rules:
-                        older += 1
-                        continue
-                    now = {**after, 'board.yaml': rules} if broken and before.get('board.yaml') == after.get('board.yaml') else after
-                    rules = after['board.yaml'] if not broken else rules
-                    found += [(rail, commit, author, at, text) for rail, text in breaches(was, now, author, at) + [
-                        ('nothing-rewritten', text) for text in odd]]
+                found, problems, history, rules, older = [], [], [], None, 0
                 others = [b for b in boards if b.place != place]
-                for b in others:
-                    if b.broken:
-                        print('Not compared with another board: %s' % b.broken, file=sys.stderr)
-                if rules:
-                    found += outside(here, place, history[older:], [b for b in others if not b.broken], rules)
-                total += len(found)
+                try:
+                    history = whole.get(place) or list(steps(place, os.path.join(folder, 'steps')))
+                    history = history[-a.last if a.last else 0:]
+                    for commit, author, at, before, after, odd in history:
+                        # While board.yaml cannot be used, the steps are checked by the one before.  Who broke it is told once.
+                        was = {**before, 'board.yaml': rules} if rules and not usable(before) else before
+                        broken = not usable(after)
+                        if broken and not rules:
+                            older += 1
+                            continue
+                        now = {**after, 'board.yaml': rules} if broken and before.get('board.yaml') == after.get('board.yaml') else after
+                        rules = after['board.yaml'] if not broken else rules
+                        found += [(rail, commit, author, at, text) for rail, text in breaches(was, now, author, at) + [
+                            ('nothing-rewritten', text) for text in odd]]
+                    problems += ['Not compared with another board: %s' % b.broken for b in others if b.broken]
+                    if rules:
+                        found += outside(here, place, history[older:], [b for b in others if not b.broken], rules)
+                except c.Failed as e:  # what was found until now is told all the same, and the other boards are checked
+                    problems.append(str(e))
+                total, missed = total + len(found), missed + len(problems)
                 for rail, commit, author, at, text in found:
                     print('%s: %s %s (%s, commit %s)' % (rail, c.mild(plain, author), c.mild(plain, text), c.day(c.stamp(at.astimezone(
                         datetime.timezone.utc))), commit[:12]))
-                print('%s: %d steps checked, %s.%s' % (
-                    c.shown(place), len(history) - older, '%d breaches' % len(found) if found else 'no breach',
-                    ' %d steps before them are in another format, and were not checked.' % older if older else ''))
-        return 3 if total else 0
+                if history:
+                    print('%s: %d steps checked, %s.%s' % (
+                        c.shown(place), len(history) - older, '%d breaches' % len(found) if found else 'no breach',
+                        ' %d steps before them are in another format, and were not checked.' % older if older else ''), flush=True)
+                for problem in problems:
+                    print('Error: %s' % problem, file=sys.stderr)
+        return 3 if total else 1 if missed else 0
     except c.Failed as e:
         print('Error: %s' % e, file=sys.stderr)
         return 1

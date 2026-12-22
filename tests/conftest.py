@@ -20,7 +20,8 @@ class World:
         self.work.mkdir()
         (folder / 'home').mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(('GIT_', 'COORDINATOR_'))}
-        self.env.update(HOME=str(folder / 'home'), USERPROFILE=str(folder / 'home'), GIT_CONFIG_NOSYSTEM='1', PYTHONUTF8='1')
+        self.env.update(HOME=str(folder / 'home'), USERPROFILE=str(folder / 'home'), GIT_CONFIG_NOSYSTEM='1',
+                        PYTHONUTF8='0', PYTHONIOENCODING='ascii')  # as bad as it can be on Windows
         self.git(folder, 'config', '--global', 'user.name', 'someone')
         self.git(folder, 'config', '--global', 'user.email', 'someone@example.com')
 

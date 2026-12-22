@@ -338,6 +338,8 @@ GOOD = [
     (HELD, {DOOR: work('done', goal='It is green', note='A photo')}, 'shop/ann'),
     (HELD, {DOOR: work(goal='It is green', waiting=['web/bob'])}, 'web/bob'),
     (HELD, {DOOR: work('offered', agent='web', goal='It is green')}, 'shop/ann'),
+    ({'board.yaml': FOR_ALL + 'keep-open-days: 7\n', NOTE: sent('web/bob', 'shop', at='2025-12-25T00:00:00Z')},
+     {'board.yaml': FOR_ALL + 'keep-open-days: 7\n'}, 'shop/ann'),
     ({DOOR: work(until='2027-01-02T15:00:00Z')}, {DOOR: work(until='2027-01-02T15:00:00Z', waiting=['web/bob'])}, 'web/bob'),
     (PLANNED, {DOOR: work('free', agent=None, until=None, goal='It is blue', **{'planned-by': 'shop/ann', 'goal-by': 'web/bob'})}, 'web/bob'),
     ({DOOR: work('offered', agent='web', goal='It is green')}, {DOOR: work(agent='web/bob', goal='It is green')}, 'web/bob'),
@@ -376,6 +378,13 @@ def test_a_breach_is_found(rail, before, after, author):
     assert [r for r, _ in step(before, after, author)] == [rail]
 
 
+def test_a_new_limit_changes_nobodys_work():
+    """Without a time, a claim ends after the longest that the board allows."""
+    kims = {DOOR: re.sub('until: .*\n', '', TAKEN[DOOR])}
+    before, after = ({'board.yaml': FOR_ALL + 'longest-claim-hours: %d\n' % n, **kims} for n in (9, 8))
+    assert [text for _, text in step(before, after, 'notes/person')] == ['changed the settings in board.yaml']
+
+
 @pytest.mark.parametrize('before, after, author', GOOD)
 def test_a_proper_step_is_no_breach(before, after, author):
     assert step(before, after, author) == []
@@ -405,6 +414,27 @@ def test_only_the_last_steps_are_checked_if_that_is_asked(three):
     assert '1 breaches' in three.run(three.notes, '--last', '2', tool='guard_rails.py', code=3)
     said = three.run(three.notes, '--last', '1', tool='guard_rails.py')
     assert '1 steps checked, no breach' in said
+
+
+def test_a_name_in_any_language_does_not_end_the_check(three):
+    three.by_hand('web/ann', lambda f: (f / '\u65e5\u672c.md').write_text('Hello', encoding='utf-8'))
+    three.by_hand('web/ann', lambda f: message(f, 'shop/ann', 'web', 'Hello', 'It is me.'))
+    said = three.run(three.notes, tool='guard_rails.py', code=3)
+    assert 'plain-files: web/ann put \u65e5\u672c.md on the board' in said and 'own-name: web/ann sent message' in said
+
+
+def test_what_cannot_be_checked_hides_no_breach(three):
+    three.by_hand('web/ann', lambda f: message(f, 'shop/ann', 'web', 'Hello', 'It is me.'))
+    desk = three.project('desk')
+    three.run(desk, 'init', '--only-for', 'local/*')
+    (three.shop / '.git' / 'HEAD').rename(three.shop / 'HEAD')
+    said = three.run(desk, tool='guard_rails.py', code=3)
+    assert 'own-name: web/ann sent message' in said and 'desk.git (branch agent-board): 1 steps checked, no breach' in said
+    assert said.count('Error: What is private here is not known') == 2
+    (three.shop / 'HEAD').rename(three.shop / '.git' / 'HEAD')
+    (three.shared / 'notes.git').rename(three.shared / 'gone.git')
+    said = three.run(desk, tool='guard_rails.py', code=1)
+    assert 'Error: The board at' in said and 'notes.git' in said and 'Error: Not compared with another board' in said
 
 
 def test_an_odd_commit_does_not_end_the_check(three):

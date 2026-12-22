@@ -1,6 +1,7 @@
 """Nothing private leaves a project unless its person agrees: it is stopped before it is sent, and the check of the history finds it."""
 import base64
 import contextlib
+import http.client
 import http.server
 import io
 import json
@@ -220,6 +221,20 @@ def test_accents_are_the_same_however_they_are_written(vault):
         (folder / 'plan.md').write_bytes(data)
         for form in ('NFC', 'NFD'):
             assert 'a passage from plan.md' in found(unicodedata.normalize(form, plan))[0]
+
+
+def test_this_repository_is_looked_through_once(mixed, monkeypatch):
+    for k in ('HOME', 'USERPROFILE', 'GIT_CONFIG_NOSYSTEM'):
+        monkeypatch.setenv(k, mixed.world.env[k])
+    assert sorted(len(folders) for folders in c.around(c.Here(str(mixed.web)))[0].values()) == [1] * 5
+
+
+def test_a_host_whose_answer_breaks_off_says_nothing(monkeypatch):
+    class Broken(io.BytesIO):
+        def read(self, *_):
+            raise http.client.IncompleteRead(b'{')
+    monkeypatch.setattr(c.urllib.request, 'urlopen', lambda *_, **__: Broken())
+    assert c.public('github.com/acme/web') is None
 
 
 def test_a_folder_that_cannot_be_looked_into_hides_no_other(mixed, monkeypatch):

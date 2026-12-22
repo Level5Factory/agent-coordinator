@@ -48,6 +48,7 @@ import errno
 import fnmatch
 import functools
 import hashlib
+import http.client
 import json
 import os
 import random
@@ -581,17 +582,17 @@ def around(here):
 
     A repository may be there more than once.  One that this user may not enter is left out: the agent cannot have read it either.
     """
-    folders, out, names, shut = [here.top] if here.top else [], {}, {}, []
+    folders, out, names, shut = {os.path.realpath(here.top): here.top} if here.top else {}, {}, {}, []
     for parent in ([here.top, os.path.dirname(here.top)] if here.top else [here.folder]):
         entries, unlisted = listed(parent)
         shut += [(parent, unlisted.strerror or str(unlisted))] if unlisted else []  # what is in there can be read by whoever knows its name
         for path in entries:
             problem = reached(os.path.join(path, '.git'))
             if not problem:
-                folders.append(path)
+                folders.setdefault(os.path.realpath(path), path)
             elif problem.errno not in (*GONE, errno.EACCES, errno.EPERM):
                 shut.append((path, problem.strerror or str(problem)))
-    for f in folders:
+    for f in folders.values():
         try:
             there = Here(f)
             if there.top and os.path.samefile(there.top, f):
@@ -684,7 +685,7 @@ def public(name):
             return bool(says(json.load(r)))
     except urllib.error.HTTPError as e:
         return False if e.code == 404 else None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):  # also if its answer breaks off
         return None
 
 
@@ -2445,10 +2446,15 @@ def options():
     return ap
 
 
-def main(argv=None):
+def say_anything():
+    """Let every text be printed: others write names in any language, and on Windows a program can start with an encoding for a few."""
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='replace')
+
+
+def main(argv=None):
+    say_anything()
     argv = sys.argv[1:] if argv is None else list(argv)
     a = options().parse_args(argv)
     for asked, first in ((a.publish, ['--publish']), (a.what == 'agree', ['agree']), (getattr(a, 'public', False), ['project', '--public'])):

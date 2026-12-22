@@ -52,6 +52,6 @@ python3 guard_rails.py --board <address>  # only this board
 python3 guard_rails.py --last 50          # only the last 50 steps
 ```
 
-It lists each breach with its rail, agent and commit, and ends with exit status 3 if there is one. It needs `coordinator.py` next to it.
+It lists each breach with its rail, agent and commit, and ends with exit status 3 if there is one. Exit status 1 means that something could not be checked, such as a board that cannot be read. It needs `coordinator.py` next to it.
 
 Another tool can call the check itself. `breaches(before, after, author, at)` gets the board's files before and after a step, as `{path: text}`, with who took it and when, and returns the breaches as `(rail, text)`. It reads and writes nothing. The command adds what the files alone cannot show: it asks the git hosts what is public, and compares the texts with your private repositories and other boards. [`tests/test_guard_rails.py`](../tests/test_guard_rails.py) has a proper step and a breach for each rail.
