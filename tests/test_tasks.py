@@ -260,6 +260,19 @@ def test_whoever_waits_at_the_last_moment_is_told_too(three, tmp_path):
         assert 'Finished: Paint the door' in three.run(here, 'inbox')
 
 
+def test_a_name_that_cannot_be_an_address_does_not_stop_whoever_holds_the_work(three):
+    three.run(three.shop, 'claim', 'Paint the door', '--goal', 'It is green')
+    three.run(three.web, 'wait', 'Paint the door')
+    path = c.TASKS + 'task-paint-the-door.md'
+    three.by_hand('notes/kim', lambda f: (f / path).write_text((f / path).read_text().replace('waiting: [', 'waiting: ["Kim Lee", ')))
+    three.run(three.shop, 'release', 'Paint the door', '--note', 'Half of it')
+    assert 'Kim Lee' in three.file(path) and 'Given back, not finished: Paint the door' in three.run(three.web, 'inbox')
+    three.by_hand('notes/kim', lambda f: (f / path).write_text(re.sub('waiting: .*', 'waiting: ["Kim Lee"]', (f / path).read_text())))
+    three.run(three.shop, 'claim', 'Paint the door')
+    three.run(three.shop, 'done', 'Paint the door', '--note', 'A photo')
+    assert 'status: Done' in three.file(path).replace('"', '')
+
+
 def test_a_new_title_leaves_the_work_where_it_was(three):
     three.run(three.shop, 'claim', 'Paint the door', '--goal', 'It is green')
     path = c.TASKS + 'task-paint-the-door.md'

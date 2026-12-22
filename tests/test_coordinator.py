@@ -157,6 +157,32 @@ def test_two_agents_of_a_project_do_not_answer_twice(three):
     three.run(three.shop, 'reply', ident, '--text', 'Two.')
 
 
+def test_the_first_message_of_a_newcomer_can_be_for_everybody(world):
+    notes, web = world.project('notes'), world.project('web')
+    world.run(notes, 'init', '--only-for', 'local/*', '--only-for', 'lab')
+    assert 'Nobody else is on this board yet' in world.run(notes, 'tell', 'all', 'Hello', code=1)
+    world.run(web, 'tell', 'all', 'Hello from web')
+    assert 'Hello from web' in world.run(notes, 'inbox')
+
+
+def test_boards_are_looked_for_once_a_day_if_one_is_known(three, monkeypatch):
+    for k, v in three.env.items():
+        monkeypatch.setenv(k, v)
+    asked = []
+    monkeypatch.setattr(c, 'find', lambda here: asked.append(here) or ([], []))
+    here = c.Here(str(three.project('alone')))
+    for _ in range(2):
+        with pytest.raises(c.NoBoard):
+            c.places(here)
+    assert len(asked) == 2  # one can be made at any time
+    c.keep(here, c.place_of(str(three.shared / 'notes.git')))
+    c.places(here)
+    here.remember(told=[])
+    monkeypatch.setenv('COORDINATOR_BOARD', str(three.shared / 'notes.git'))
+    c.places(here)
+    assert len(asked) == 2
+
+
 def test_a_question_to_all_is_settled_by_the_first_answer(three):
     ident = three.sent(three.web, 'ask', 'all', 'Who knows the old parser?')
     assert 'by whoever knows' in three.run(three.shop, 'inbox')

@@ -22,13 +22,13 @@ It checks each new text on the sender's computer, before anything leaves it.
 
 - **A private project sends no text to a public or shared board** until its person agrees. A repository counts as private unless its host says that everybody can read it. Until then the project appears there under a number, without its name, address or description, and on a public board only once it answers something.
 - **A public project's texts are compared with what is private around it**, because one agent often has several repositories at hand. A text is stopped if it
-  - names a private repository that lies next to this one,
+  - names a private repository that lies next to this one. If that name is a plain word of up to nine letters, such as `docs`, it is taken for the usual word once the files that your project has pushed use it too,
   - links to a repository on GitHub, GitLab or Bitbucket, or names one as `owner/name` for an owner of the repositories here, and neither its host nor the board says that it is public,
   - holds a term from a file `private-terms.txt` in such a repository. Each line is one term: `Blue Heron` is also found as `blue-heron` and `BlueHeron`, but not inside a longer word. A line that begins with `re:` is a regular expression,
   - holds eight words in a row from any file there.
 
   If one of these repositories or its list of terms cannot be read, nothing is sent, because nobody would know what was missed.
-- **Nothing is copied from one board to another that has other readers.** That goes for eight words in a row, and for a whole short text: messages, titles, goals, notes and descriptions of tasks, and what a private project says about itself. A public project may repeat its own messages and the titles of work that it planned.
+- **Nothing is copied from one board to another that has other readers.** That goes for eight words in a row, and for a whole short text: messages, titles, goals, notes and descriptions of tasks, and what a private project says about itself. A public project may repeat its own messages and the titles of work that it planned. Two private boards for the same projects count as having the same readers. What is on a shared board may go to a private one, because whoever wrote it there knew that any project could carry it on.
 - **Names count too.** A name that somebody chose for a project or an agent is checked like a text when it first appears. So is the first sentence of your README, which describes your project on the board: it is left out if it does not pass.
 - **A board cannot invite itself.** Whoever makes a board says for whom it is. If a private board belongs to somebody else than your private project, going by the owner of the two repositories, no agent of the project uses it until you agree.
 - **A private board stops working if its repository becomes public**, and every agent stops if somebody changes who may use a board. If the git host does not say who can read the repository, the tool tries to read it as a stranger, and stops if that works.
@@ -55,7 +55,7 @@ The agent shows you the text, and the board that it was for. The tool's refusal 
 - **Everybody can read your repository, but the tool does not know.** That is so if your git host is not GitHub, GitLab or Bitbucket. Say so once in each checkout: `python3 coordinator.py project --public`.
 - **A board is only for other projects.** Add yours under `only-for` in its `board.yaml`. A public project is let in only with its exact address there.
 
-`--publish` and `agree` always come first, so you can have your agent ask you each time. Most agents let you set which commands need your approval. Do that for those that begin with `python3 coordinator.py --publish`, `python3 coordinator.py agree` and `python3 coordinator.py project --public`: without it, only the words of the refusal make the agent ask.
+`--publish`, `agree` and `project --public` only work at the start of a command, so you can have your agent ask you each time. Most agents let you set which commands need your approval. Do that for those that begin with `python3 coordinator.py --publish`, `python3 coordinator.py agree` and `python3 coordinator.py project --public`: without it, only the words of the refusal make the agent ask.
 
 ## Check it
 
@@ -72,6 +72,7 @@ export COORDINATOR_CHECK="my-verifier check -"
 ## What no check can do
 
 - **Recognise a private fact in new words.** Only separate boards and a person's yes protect that. This is why a private project needs one for each text.
+- **Tell a private name from a usual word.** Is a private repository called `falcon`, and do the files of your public project use that word for something else? Then a text with it passes. Put the name into `private-terms.txt`, and it is always stopped. The check of the history looks for such short names only in what the project wrote where you run it.
 - **Compare with what it cannot see**: a private repository that is not next to this one, other branches and older versions, files that git ignores, files above 5 MB, and messages that are no longer on the other board. A text of fewer than eight words is not compared with files, and one of fewer than five not with other boards: put such words into `private-terms.txt`. Languages without spaces between words are compared sentence by sentence, not word by word.
 - **Hide that a project takes part.** Its number is made from its address, so whoever guesses the address of a private repository can confirm the guess. If that matters, let it write under another name with `--as`.
 - **Check everything that was written by hand.** The overview in `README.md` is not compared, because the tool writes it anew at each change. Neither are the names of agents.

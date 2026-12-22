@@ -446,12 +446,15 @@ class Here:
                              'you are each time with --as NAME.' % (path, e.strerror))
         return bool(self.own)
 
+    def remote(self):
+        names = git('remote', folder=self.top).stdout.decode().split()
+        return 'origin' if 'origin' in names else names[0] if names else ''
+
     def address(self):
         """Where this repository is shared: its remote, or the repository itself if it has none."""
-        names = git('remote', folder=self.top).stdout.decode().split()
-        if not names:
+        if not self.remote():
             return self.common
-        url = git('remote', 'get-url', 'origin' if 'origin' in names else names[0], folder=self.top).stdout.decode().strip()
+        url = git('remote', 'get-url', self.remote(), folder=self.top).stdout.decode().strip()
         return os.path.abspath(os.path.join(self.top, url)) if is_path(url) else url
 
     def public(self, addresses):
@@ -594,7 +597,7 @@ def places(here, named=None):
     today, memory, silent = stamp(now())[:10], here.memory, []
     told, found = (list(map(place_of, as_list(memory.get(k)))) for k in ('told', 'found'))
     usual = [place_of(b) for b in [os.environ.get('COORDINATOR_BOARD')] if b]
-    if memory.get('looked') != today or not found:
+    if memory.get('looked') != today or not found + told + usual:
         new, silent = find(here)
         found = new + [p for p in found if p[0] in silent]
         here.remember(looked=today, found=['%s#%s' % p for p in found])
@@ -646,15 +649,17 @@ def readable_by_all(address):
 
 
 def stranger(url):
-    """Whether git can read a repository without a login."""
-    return git('-c', 'credential.helper=', '-c', 'http.extraHeader=', 'ls-remote', '-q', '--', url, check=False, seconds=30,
+    """Whether git can read a repository without a login: not one of its own, nor one of this checkout, nor one from a file .netrc."""
+    return git('-c', 'credential.helper=', '-c', 'http.extraHeader=', 'ls-remote', '-q', '--',
+               re.sub('^(https?://)', r'\1%s@' % 'nobody:none', url), folder=tempfile.gettempdir(), check=False, seconds=30,
                env={'GCM_INTERACTIVE': 'never', 'GIT_ASKPASS': '', 'SSH_ASKPASS': ''}).returncode == 0
 
 
-def private_in(here, board, texts):
+def private_in(here, board, texts, own=None):
     """[(text, why)] for each text that names a private repository, or holds a term or a passage from one next to this one.
 
-    A repository that is not known to be public counts as private: its host says so, or the board does.
+    A repository that is not known to be public counts as private: its host says so, or the board does.  Its name can also be a usual word,
+    such as `docs`.  Only this project's files tell which it is, so that goes for the texts that this project wrote: `own`, or all.
     """
     runs: dict = {}
     for t in texts:
@@ -681,12 +686,14 @@ def private_in(here, board, texts):
         name = known.rpartition('/')[2]
         why = '%s, which is private or not known to be public' % name
         words = [] if known.startswith('local/') else [known.partition('/')[2]]
-        words += [name] if name != BRANCH and (len(name) > 9 or re.search(r'[^a-z]', name)) else []  # a short plain word is no sign
+        plain_word = re.fullmatch('[a-z]{1,9}', name)
+        words += [name] if name != BRANCH and not plain_word else []
         files = git('ls-files', '-z', '-c', '-o', '--exclude-standard', folder=folder).stdout.decode('utf-8', 'replace').split('\0')
         signs = [r'(?<![\w-])%s(?![\w-])' % re.escape(w) for w in words] + (
             terms(os.path.join(folder, TERMS)) if TERMS in files else [])
         hits += [(t, 'it names %s, or holds one of its private terms' % why) for t in texts
-                 if any(re.search(s, plain[t], re.I | re.M) for s in signs)]
+                 if any(re.search(s, plain[t], re.I | re.M) for s in signs) or plain_word and (own is None or t in own) and re.search(
+                     r'(?<![\w-])%s(?![\w-])' % name, plain[t], re.I) and not usual(here, name)]
         for path in filter(None, files if runs else ()):
             full = os.path.join(folder, path)
             try:
@@ -700,6 +707,14 @@ def private_in(here, board, texts):
             hits += sorted({(t, 'it holds a passage from %s in %s' % (path, why)) for i, first in enumerate(w) if first in heads
                             for t in runs.get(tuple(w[i:i + RUN]), ())})
     return hits
+
+
+def usual(here, word):
+    """Whether what this project has shared already uses a word, on one of its five newest branches.  Only asked for a project that is public."""
+    refs = git('for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/remotes/%s/' % here.remote(), folder=here.top)
+    last = [r for r in refs.stdout.decode('utf-8', 'replace').split() if not r.endswith('/' + BRANCH)][:5]
+    return bool(last) and git('grep', '-qiIE', '(^|[^[:alnum:]_-])%s([^[:alnum:]_-]|$)' % word, *last, folder=here.top, check=False,
+                              seconds=30).returncode == 0
 
 
 def terms(path):
@@ -1649,7 +1664,7 @@ def send(board, a):
         fits(b, about, text, *more.values())
         pace(b)
         to = b.known(a.whom)
-        if to == [b.me.full] or (to == ['all'] and len(b.projects) < 2 and b.me.project in {*b.projects, b.me.project}):
+        if to == [b.me.full] or to == ['all'] and not set(b.projects) - {b.me.project, numbered(b.me.known)}:
             raise Failed('Nobody else is on this board yet. A project appears there when it first uses the board.')
         made[:] = made or [*compose(b.me, 'question' if a.what == 'ask' else 'notice', to, about, text,
                                     urgent='yes' if a.urgent else None, **more)]
@@ -1846,6 +1861,7 @@ def with_work(board, a, step, pick=None):
         if was['state'] == 'unreadable':
             raise Refused('It %s. A person has to look at it.' % described(b, was))
         w, to, about, link = (*step(b, was, note, stamp(now() + datetime.timedelta(hours=hours))), None, None, None)[:4]
+        to = [t for t in to or () if ADDRESS.fullmatch(t)]  # somebody can have written another one into the file of the task
         if w == was:
             return {}
         if b.publish:
@@ -2300,12 +2316,11 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8', errors='replace')
-    argv = sys.argv[1:] if argv is None else argv
+    argv = sys.argv[1:] if argv is None else list(argv)
     a = options().parse_args(argv)
-    if a.publish and argv[0] != '--publish':
-        options().error('--publish comes first, so that a rule about it is easy to write')
-    if a.what == 'agree' and argv[0] != 'agree':
-        options().error('agree comes first, so that a rule about it is easy to write')
+    for asked, first in ((a.publish, ['--publish']), (a.what == 'agree', ['agree']), (getattr(a, 'public', False), ['project', '--public'])):
+        if asked and argv[:len(first)] != first:  # what a person has to agree to
+            options().error('%s comes first, so that a rule about it is easy to write' % ' '.join(first))
     try:
         if any('\ud800' <= c <= '\udfff' for arg in argv for c in arg):
             raise Failed('A part of this command is not valid UTF-8.')

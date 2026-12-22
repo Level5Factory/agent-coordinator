@@ -89,7 +89,7 @@ updated_date: "2026-01-02T15:04:05Z"
 | `reporter` | Who put it on the board, or last planned it |
 | `until` | When the claim or the offer runs out. After that anybody may claim it. Without it, that is the longest claim that the board allows after the last change. That also holds if a person took the task after `until` |
 | `note` | One line for the others |
-| `waiting` | Who wants to hear when it is finished |
+| `waiting` | Who wants to hear when it is finished: projects or agents, as in `to` of a message. Another name, such as one with a space, gets no message |
 | `dependencies` | The ids of the tasks that have to be done first. One that is not on the board counts as not done, unless Backlog.md moved it to `backlog/completed/` |
 | `ordinal` | A number that a person gave it. `next` takes the lowest first |
 | `published` | As in a message |

@@ -258,7 +258,9 @@ def outside(here, place, history, others, rules):
         name = c.project_of(author)
         board.me = c.Me(name, '', declared.get(name, ''), public=name in declared)
         hits += c.copied(board, [text], at)
-    for text, why in hits + c.private_in(here, board, list(texts)):
+    mine = c.repository(here.address()) if here.top and here.public([here.address()])[here.address()] else None
+    own = {t for t, (_, author, _, _) in texts.items() if mine and declared.get(c.project_of(author)) == mine}
+    for text, why in hits + c.private_in(here, board, list(texts), own):
         commit, author, at, path = texts[text]
         out.append(('no-leaks', commit, author, at, 'wrote %s: %s' % (path, why)))
     return out

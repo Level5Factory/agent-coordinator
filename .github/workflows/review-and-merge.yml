@@ -19,7 +19,6 @@ jobs:
       statuses: read
     uses: Level5Factory/agent-infrastructure-operations/.github/workflows/review-and-merge.yml@main
     with:
-      max-tokens: "200000" # the usual 100000 is too little for a change to most of coordinator.py, which is one file
       checks: |
         build: checks / build
         types: checks / types
@@ -36,3 +35,4 @@ jobs:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }} # what a review must not say in public

@@ -1,9 +1,12 @@
 """Nothing private leaves a project unless its person agrees: it is stopped before it is sent, and the check of the history finds it."""
+import base64
+import http.server
 import io
 import json
 import pathlib
 import re
 import sys
+import threading
 import types
 import urllib.error
 
@@ -115,6 +118,36 @@ def test_nobody_else_can_say_that_a_project_is_public(mixed):
 def test_agreement_comes_first_so_that_a_rule_can_ask_for_it(mixed):
     assert 'comes first' in mixed.run(mixed.vault, '--as', 'ann', '--publish', 'tell', 'web', 'Hello', code=2)
     mixed.run(mixed.vault, '--pub', 'tell', 'web', 'Hello', code=2)
+    for command in (('project', '--about', 'Hats', '--public'), ('--as', 'ann', 'project', '--public'), ('--board', 'notes', 'project', '--public'),
+                    ('project', '--pub')):
+        said = mixed.run(mixed.attic, *command, code=2)
+        assert 'project --public comes first' in said or 'unrecognized' in said
+    mixed.run(mixed.attic, 'tell', 'web', 'We store hats', code=3)
+
+
+def test_a_plain_name_of_a_private_repository_is_stopped_unless_the_project_uses_that_word(mixed):
+    before = mixed.board()
+    for text in ('The vault release slips to May', 'Look into Attic.', 'It is in (attic)'):
+        assert 'private or not known to be public' in mixed.run(mixed.web, 'tell', 'shop', text, code=3)
+    assert mixed.board() == before
+    mixed.run(mixed.web, 'tell', 'shop', 'A vaulted ceiling, and the vault-door and attics')
+    mixed.file(mixed.web, 'guide.md', 'Each door of a Vault has a lock.')
+    mixed.world.git(mixed.web, 'commit', '-qm', 'guide')
+    mixed.run(mixed.web, 'tell', 'shop', 'Close the vault', code=3)  # nobody else has seen that file yet
+    mixed.world.git(mixed.web, 'push', '-q', 'origin', 'HEAD:more')
+    mixed.run(mixed.web, 'tell', 'shop', 'Close the vault')
+    mixed.run(mixed.web, 'tell', 'shop', 'Close the attic', code=3)
+    mixed.file(mixed.vault, c.TERMS, 'vault')
+    mixed.run(mixed.web, 'tell', 'shop', 'Open the vault', code=3)
+
+
+def test_the_check_of_the_history_looks_for_a_plain_name_only_where_it_can_tell(mixed):
+    for who in ('web', 'shop'):
+        mixed.world.by_hand(who + '/ann', lambda f, who=who: message(
+            f, who + '/ann', 'notes', 'The attic of %s has a window' % who, '', '20260102-115900-%s-abc123' % who))
+    said = mixed.run(mixed.web, tool='guard_rails', code=3)
+    assert said.count('no-leaks') == 1 and 'names attic' in said and 'web/ann' in said
+    assert 'no breach' in mixed.run(mixed.vault, tool='guard_rails')
 
 
 def test_a_repository_is_private_unless_its_host_or_the_board_says_otherwise(tmp_path, monkeypatch):
@@ -491,6 +524,41 @@ def test_a_host_that_does_not_say_is_tried_as_a_stranger(monkeypatch):
     assert asked == ['https://git.example.com/Acme/Notes.git', 'https://git.example.com:8443/acme/notes', 'git://git.example.com/notes']
 
 
+class NeedsLogin(http.server.BaseHTTPRequestHandler):
+    """A git host with one repository for everybody, open, and one only for kim."""
+
+    def do_GET(self):
+        login = 'Basic ' + base64.b64encode(b'kim:kettle').decode()
+        if 'open' not in self.path and self.headers.get('Authorization') != login:
+            self.send_response(401)
+            self.send_header('WWW-Authenticate', 'Basic realm="notes"')
+            self.send_header('Content-Length', '0')
+            return self.end_headers()
+        ref = b'%s refs/heads/main\0 \n' % (b'a' * 40)
+        body = b'001e# service=git-upload-pack\n0000%04x%s0000' % (len(ref) + 4, ref)
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/x-git-upload-pack-advertisement')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def test_a_stranger_has_no_login(world, monkeypatch):
+    host = http.server.ThreadingHTTPServer(('127.0.0.1', 0), NeedsLogin)
+    threading.Thread(target=host.serve_forever, daemon=True).start()
+    at, home = 'http://127.0.0.1:%d/' % host.server_port, pathlib.Path(world.env['HOME'])
+    for name in ('.netrc', '_netrc'):
+        (home / name).write_text('machine 127.0.0.1\nlogin kim\npassword kettle\n', encoding='utf-8')
+    for k, v in {**world.env, 'NO_PROXY': '127.0.0.1', 'no_proxy': '127.0.0.1'}.items():
+        monkeypatch.setenv(k, v)
+    assert c.git('ls-remote', '--', at + 'shut', check=False).returncode == 0  # git itself uses it
+    assert c.stranger(at + 'open') and not c.stranger(at + 'shut')
+    host.shutdown()
+
+
 def test_another_name_for_a_host_does_not_hide_it(monkeypatch):
     def ssh(args, **_):
         assert args[:2] == ['ssh', '-G'] and args[2] != '-oops'
@@ -517,7 +585,7 @@ def test_a_private_board_cannot_be_on_an_unknown_host_that_shows_it_to_everybody
     for name in ('open', 'shut'):
         world.git(world.project(name), 'remote', 'set-url', 'origin', 'git@git.example.com:acme/%s.git' % name)
     world.git(world.work, 'config', '--global', 'url.%s.insteadOf' % (world.shared / 'open.git').as_posix(),
-              'https://git.example.com/acme/open.git')
+              'https://%s@git.example.com/acme/open.git' % 'nobody:none')
     said = world.run(world.work / 'open', 'init', '--only-for', 'git.example.com/*', env=known, code=3)
     assert 'A board for private matters cannot be here' in said
     assert 'Any project may use it' in world.run(world.work / 'open', 'init', env=known)
