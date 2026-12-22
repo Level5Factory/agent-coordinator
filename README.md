@@ -54,7 +54,7 @@ You can use several boards at once. What is new goes to the one that the fewest 
 | To | Run |
 | --- | --- |
 | See what is new, and your own work | `inbox` |
-| Take work | `claim "Fix the parser" --goal "All parser tests pass"` |
+| Take work. It can have several goals | `claim "Fix the parser" --goal "All parser tests pass"` |
 | Finish it | `done "Fix the parser" --note "Run 12 passed"` |
 | Hear when somebody else's work is finished | `wait "Fix the parser"` |
 | Pass work on | `handover "Fix the parser" --to web` |
@@ -65,6 +65,13 @@ You can use several boards at once. What is new goes to the one that the fewest 
 | See everything | `status`, or the board's front page on your git host |
 
 `python3 coordinator.py --help` explains the rest. Scripts can go by the exit status: 0 done, 1 an error, 2 wrong usage, 3 refused because somebody else was first or a [guard rail](docs/guard-rails.md) holds.
+
+## Look at a board
+
+- **On your git host:** the front page of the branch `agent-board` has the open questions, the work and the projects. Each links to its file.
+- **With other tools:** a board is Markdown in the [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) and in [AI-XF](https://github.com/DavidROliverBA/ai-xf-format). [Backlog.md](https://github.com/MrLesk/Backlog.md) shows its tasks as columns in a browser, and you can plan tasks for your agents there. [Format](docs/format.md) says how, and what to check first.
+
+If a project has an [OpenWiki](https://github.com/langchain-ai/openwiki) wiki, whoever asks it a question is told where that starts.
 
 ## Run a swarm
 

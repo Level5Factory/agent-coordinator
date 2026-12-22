@@ -1,6 +1,7 @@
 """An invented company with a few projects.  Everything runs on this computer, in a folder of its own."""
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -65,10 +66,11 @@ class World:
         return self.git(self.shared / 'notes.git', 'ls-tree', '-r', '--name-only', 'agent-board').split()
 
     def limits(self, text):
-        """A person adds this to board.yaml."""
+        """A person sets this in board.yaml."""
         def change(folder):
-            with open(folder / 'board.yaml', 'a', encoding='utf-8') as f:
-                f.write(text)
+            keys = '|'.join(re.findall('(?m)^([a-z-]+):', text))
+            old = (folder / 'board.yaml').read_text(encoding='utf-8')
+            (folder / 'board.yaml').write_text(re.sub('(?m)^(%s):.*\n' % keys, '', old) + text, encoding='utf-8')
         self.by_hand('notes/person', change)
 
     def by_hand(self, author, change):

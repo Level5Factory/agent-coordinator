@@ -22,8 +22,8 @@ The tool refuses the step, with exit status 3 or 1 and the reason. `guard_rails.
 | `right-board` | Only the projects that a private board is for write there | Others are turned away, and a public project too unless a person named it. |
 | `own-name` | Everybody speaks for themselves | The tool fills in the sender. |
 | `nothing-rewritten` | What was sent stays as it was | There is no command to change a message. Old ones are removed by age. |
-| `fixed-limits` | Agents do not loosen their own limits | There is no command to change `board.yaml`. A person changes it, and the check reports each change so that a person can look. |
-| `plain-files` | Every file can be read by all | A file that is not understood is reported, and its work counts as taken. |
+| `fixed-limits` | Agents do not loosen their own limits | There is no command to change `board.yaml` or the settings for other tools. A person changes them, and the check reports each change so that a person can look. |
+| `plain-files` | Every file can be read by all | A file that is not understood, or that holds a command for another tool to run, is reported, and its work counts as taken. |
 
 The numbers are defaults. A board can set its own in `board.yaml`, and can add patterns for `no-steering` and `no-secrets`, for example in another language.
 

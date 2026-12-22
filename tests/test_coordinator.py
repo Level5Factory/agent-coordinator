@@ -277,10 +277,10 @@ def test_yaml_that_people_write_is_read():
 
 def test_a_broken_file_is_named_and_never_taken_for_free(three):
     def change(folder):
-        for sub in ('messages', 'work'):
-            (folder / sub).mkdir(exist_ok=True)
-        (folder / 'messages' / 'x.md').write_text('hello')
-        (folder / 'work' / 'paint-the-door.yaml').write_text('state: free\n  what: {')
+        for sub in (c.MESSAGES, c.TASKS):
+            (folder / sub).mkdir(parents=True, exist_ok=True)
+        (folder / c.MESSAGES / 'x.md').write_text('hello')
+        (folder / c.TASKS / 'task-paint-the-door.md').write_text('---\ntitle: Paint the door\nstatus: {\n---\n')
     three.by_hand('web/ann', change)
     assert 'messages/x.md' in three.run(three.shop, 'inbox')
     assert 'A person has to look at it' in three.run(three.shop, 'claim', 'Paint the door', code=3)
@@ -297,7 +297,7 @@ def test_old_messages_go_and_open_ones_stay(three, monkeypatch):
     monkeypatch.setattr(c, 'now', lambda: later + c.datetime.timedelta(days=20))
     assert c.tidy(board) == {}
     board.seen['shop'] = {news}
-    assert list(c.tidy(board)) == ['messages/%s.md' % news]
+    assert list(c.tidy(board)) == [c.MESSAGES + news + '.md']
     monkeypatch.setattr(c, 'now', lambda: later + c.datetime.timedelta(days=100))
     assert len(c.tidy(board)) == 2
 
@@ -331,7 +331,7 @@ def test_a_change_that_arrived_although_the_connection_broke_is_not_sent_twice(t
     monkeypatch.setattr(c, 'git', git)
     board.fetch()
     c.send(board, c.options().parse_args(['tell', 'shop', 'Once']))
-    assert broke and sum(json.dumps('Once') in three.file(p) for p in three.files() if p.startswith('messages/')) == 1
+    assert broke and sum(json.dumps('Once') in three.file(p) for p in three.files() if p.startswith(c.MESSAGES)) == 1
 
 
 def test_a_board_that_cannot_be_reached_is_an_error_and_not_an_empty_inbox(three):

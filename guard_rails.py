@@ -19,6 +19,7 @@ import tempfile
 import coordinator as c
 
 EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+WRITTEN = ('subject', 'goal', 'note', 'text')  # what somebody says in a task
 
 
 class State(c.Board):
@@ -54,8 +55,9 @@ def breaches(before, after, author, at):
         elif not is_public and published != 'yes':
             breach('no-leaks', 'wrote %s, although %s is not known to be public and no person agreed', where, project)
 
-    if before and before.get('board.yaml') != after.get('board.yaml'):
-        breach('fixed-limits', 'changed the limits in board.yaml')
+    for path in ('board.yaml', 'backlog/config.yml', 'index.md', 'manifest.ai-xf.yaml') if before else ():
+        if before.get(path) != after.get(path):
+            breach('fixed-limits', 'changed the settings in %s', path)
 
     for name in sorted({*was.work, *now.work}):
         b, a = was.work.get(name), now.work.get(name)
@@ -66,12 +68,12 @@ def breaches(before, after, author, at):
                 breach('no-taking', 'removed %s, which %s holds', name, b['agent'])
             continue
         if a['state'] == 'unreadable':
-            breach('plain-files', 'left work/%s.yaml in a form that is not understood', name)
+            breach('plain-files', 'left %s in a form that is not understood', a['path'])
             continue
-        if any(a.get(k) and a.get(k) != (b or {}).get(k) for k in ('subject', 'goal', 'note')):
-            said('work/%s.yaml' % name, a.get('published'))
+        if any(a.get(k) and a.get(k) != (b or {}).get(k) for k in WRITTEN):
+            said(a['path'], a.get('published'))
         own = b is not None and b['state'] == 'held' and b['agent'] == author
-        same = b is not None and all(a.get(k) == b.get(k) for k in ('state', 'agent', 'until', 'goal', 'note', 'after'))
+        same = b is not None and all(a.get(k) == b.get(k) for k in ('state', 'agent', 'until', 'goal', 'note', 'after', 'text'))
         taken = a['state'] == 'held' and not (b is not None and b['state'] == 'held' and b['agent'] == a['agent'])
         if taken and a['agent'] != author:
             breach('own-choice', 'gave %s to %s, who did not take it', name, a['agent'])
@@ -81,9 +83,9 @@ def breaches(before, after, author, at):
             breach('no-taking', 'finished %s without holding it', name)
         if b is not None and b['state'] == 'held' and a.get('goal') != b.get('goal') and b.get('goal'):
             breach('fixed-goal', 'changed the goal of %s while %s held it', name, b['agent'])
-        if a.get('planned-by') not in (None, author, (b or {}).get('planned-by')):
+        if a.get('planned-by') not in ('', author, (b or {}).get('planned-by')):
             breach('own-name', 'planned %s in the name of %s', name, a['planned-by'])
-        if a['state'] == 'free' and a.get('goal') and c.sways(now, a['goal'], a.get('note')):
+        if a['state'] == 'free' and (a['goal'] or a['text']) and c.sways(now, *(a[k] for k in WRITTEN)):
             breach('no-steering', 'planned %s with a text that tries to steer others', name)
         if a['state'] == 'done' and a.get('goal') and not a.get('note'):
             breach('shown-result', 'finished %s without saying what shows it', name)
@@ -97,15 +99,14 @@ def breaches(before, after, author, at):
                 breach('own-task', 'holds more work at once than the board allows, with %s', name)
 
     for path in sorted({p for p in {*before, *after} if before.get(p) != after.get(p)}):
-        folder, _, name = path.rpartition('/')
-        name = re.sub(r'\.(md|yaml)$', '', name)
-        if folder in ('seen', 'projects') and name != project and not (known and name == c.numbered(known)):
+        folder, name = re.match(r'(.*/)?(.*?)(?:\.md|\.yaml)?$', path, re.S).groups()
+        if folder in ('seen/', c.PROJECTS) and name != project and not (known and name == c.numbered(known)):
             breach('own-name', 'changed %s, which belongs to %s', path, name)
-        if folder == 'projects' and path in after and not now.only_for:
+        if folder == c.PROJECTS and path in after and not now.only_for:
             told = now.projects.get(name, {})
             if any(told.get(k) for k in ('repository', 'about', 'wake')) and told.get('public') != 'yes' and told.get('published') != 'yes':
                 breach('no-leaks', 'wrote about %s, which is not known to be public', name)
-        if folder != 'messages':
+        if folder != c.MESSAGES:
             continue
         if path in before:
             old = was.messages.get(name)
@@ -150,11 +151,10 @@ def outside(here, place, history, others):
     out, texts = [], {}
     for commit, author, at, before, after, _ in history:
         for path in [p for p in after if before.get(p) != after[p]]:
-            folder, _, name = path.rpartition('/')
-            entry = c.message_in(name[:-3], after[path]) if folder == 'messages' else c.work_in(name[:-5], after[path]) if (
-                folder == 'work') else None
+            entry = c.message_in(path[len(c.MESSAGES):-3], after[path]) if path.startswith(c.MESSAGES) else (
+                c.work_in(path, after[path]) if path.startswith(c.TASKS) else None)
             if entry and entry.get('published') != 'yes':
-                for k in ('subject', 'goal', 'note', 'about', 'text', 'evidence'):
+                for k in (*WRITTEN, 'about', 'evidence'):
                     if entry.get(k):
                         texts.setdefault(entry[k], (commit, author, at, path))
     if not history:

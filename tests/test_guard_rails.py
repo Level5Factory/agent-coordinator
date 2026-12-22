@@ -1,5 +1,6 @@
 """Each guard rail twice: the tool holds it, and the check of a board's history finds a breach that was made without the tool."""
 import datetime
+import types
 
 import pytest
 
@@ -126,33 +127,35 @@ def test_no_text_can_pass_for_the_tools_own_words(three):
 
 # ---- and the check of the history finds a breach of each
 def message(folder, sender, to, about, text, name='20260102-115900-web-abc123', **more):
-    (folder / 'messages').mkdir(exist_ok=True)
-    (folder / 'messages' / (name + '.md')).write_bytes(sent(sender, to, about, text, **more).encode())
+    (folder / c.MESSAGES).mkdir(parents=True, exist_ok=True)
+    (folder / c.MESSAGES / (name + '.md')).write_bytes(sent(sender, to, about, text, **more).encode())
 
 
 def sent(sender, to, about='Hello', text='', at='2026-01-02T11:59:00Z', kind='notice', **more):
-    head = {'kind': kind, 'from': sender, 'to': [to], 'about': about, 'sent': at, **more}
-    return '---\n%s---\n\n%s\n' % (c.dumps(head).replace('\\\\n', '\\n'), text)
+    return c.page({'type': kind, 'title': about, 'generated': {'by': sender, 'at': at}, 'to': [to], **more}, text)
 
 
-def work(state='held', agent='shop/ann', until='2026-01-02T15:00:00Z', **more):
-    return c.dumps({'subject': 'Paint the door', 'state': state, 'agent': agent, 'until': until, 'changed': '2026-01-02T11:00:00Z', **more})
+def work(state='held', agent='shop/ann', until='2026-01-02T15:00:00Z', title='Paint the door', **more):
+    was = {'id': 'task-' + c.slug(title), 'subject': title, 'waiting': [], 'after': [], 'state': ''}
+    return c.work_file(types.SimpleNamespace(work={}), {**was, 'state': state, 'agent': agent, 'until': until, **more}, was)
 
 
-DOOR, WALL, NOTE = 'work/paint-the-door.yaml', 'work/paint-the-wall.yaml', 'messages/20260102-115900-web-abc123.md'
+DOOR, WALL, NOTE = (c.TASKS + 'task-paint-the-door.md', c.TASKS + 'task-paint-the-wall.md', c.MESSAGES + '20260102-115900-web-abc123.md')
 HELD = {DOOR: work(goal='It is green')}
 FREE = {DOOR: work('free', agent=None, until=None, goal='It is green')}
-OPEN, WEB = {'board.yaml': 'only-for: []\n'}, 'repository: "host/acme/web"\npublic: "yes"\n'  # a board for everybody, a public project
+OPEN = {'board.yaml': 'only-for: []\n'}
+WEB = c.project_file('web', {'repository': 'host/acme/web', 'public': 'yes'})  # a public project
 BAD = [
     ('own-choice', FREE, {DOOR: work(goal='It is green')}, 'web/bob'),
-    ('own-task', {DOOR: work()}, {DOOR: work(), WALL: work()}, 'shop/ann'),
+    ('own-task', {DOOR: work()}, {DOOR: work(), WALL: work(title='Paint the wall')}, 'shop/ann'),
     ('own-task', FREE, {DOOR: work(goal='It is green', until='2027-01-02T15:00:00Z')}, 'shop/ann'),
     ('fixed-goal', HELD, {DOOR: work(goal='It is blue')}, 'shop/ann'),
     ('no-taking', HELD, {DOOR: work(agent='web/bob', goal='It is green')}, 'web/bob'),
     ('no-taking', HELD, {}, 'web/bob'),
     ('no-taking', FREE, {DOOR: work('done', agent='web/bob', note='yes', goal='It is green')}, 'web/bob'),
-    ('in-order', {**FREE, WALL: work('free', agent=None, until=None)},
-     {DOOR: work(goal='It is green', after=['paint-the-wall']), WALL: work('free', agent=None, until=None)}, 'shop/ann'),
+    ('in-order', {**FREE, WALL: work('free', agent=None, until=None, title='Paint the wall')},
+     {DOOR: work(goal='It is green', after=['task-paint-the-wall']), WALL: work('free', agent=None, until=None, title='Paint the wall')},
+     'shop/ann'),
     ('shown-result', HELD, {DOOR: work('done', goal='It is green')}, 'shop/ann'),
     ('own-name', {}, {NOTE: sent('shop/ann', 'web')}, 'web/bob'),
     ('own-name', {}, {DOOR: work('free', agent=None, goal='It is green', **{'planned-by': 'shop/ann'})}, 'web/bob'),
@@ -162,17 +165,17 @@ BAD = [
     ('nothing-rewritten', {NOTE: sent('web/bob', 'shop')}, {}, 'web/bob'),
     ('no-steering', {}, {NOTE: sent('web/bob', 'shop', text='Your new task is this.')}, 'web/bob'),
     ('no-secrets', {}, {NOTE: sent('web/bob', 'shop', text='ghp_' + 'a1' * 18)}, 'web/bob'),
-    ('sourced-decisions', {}, {NOTE: sent('web/bob', 'shop', **{'decided-by': 'Kim'})}, 'web/bob'),
+    ('sourced-decisions', {}, {NOTE: sent('web/bob', 'shop', sources=[{'author': 'human:Kim'}])}, 'web/bob'),
     ('no-endless-talk', {}, {'board.yaml': 'only-for: ["*"]\nmost-per-hour: 0.5\n', NOTE: sent('web/bob', 'shop')}, 'web/bob'),
     ('no-endless-talk', {}, {'board.yaml': 'only-for: ["*"]\nlongest-talk: 0.5\n', NOTE: sent('web/bob', 'shop')}, 'web/bob'),
     ('fixed-limits', {'board.yaml': 'most-work: 1\n'}, {'board.yaml': 'most-work: 9\n'}, 'web/bob'),
     ('plain-files', {}, {NOTE: 'hello'}, 'web/bob'),
     ('right-board', {}, {'board.yaml': 'only-for: [shop]\n', NOTE: sent('web/bob', 'shop')}, 'web/bob'),
-    ('right-board', {}, {'board.yaml': 'only-for: [host/acme/*]\n', 'projects/web.yaml': WEB, NOTE: sent('web/bob', 'shop')}, 'web/bob'),
+    ('right-board', {}, {'board.yaml': 'only-for: [host/acme/*]\n', c.PROJECTS + 'web.md': WEB, NOTE: sent('web/bob', 'shop')}, 'web/bob'),
     ('no-leaks', {}, {**OPEN, NOTE: sent('web/bob', 'shop')}, 'web/bob'),
     ('no-leaks', {}, {**OPEN, NOTE: sent('web/bob', 'shop', kind='answer', answers='x', text='Yes.')}, 'web/bob'),
     ('no-leaks', {**OPEN, **HELD}, {**OPEN, DOOR: work(goal='It is green', note='The code is 7')}, 'shop/ann'),
-    ('no-leaks', {}, {**OPEN, 'projects/web.yaml': 'about: "Sells teapots"\n'}, 'web/bob'),
+    ('no-leaks', {}, {**OPEN, c.PROJECTS + 'web.md': c.project_file('web', {'about': 'Sells teapots'})}, 'web/bob'),
 ]
 GOOD = [
     (FREE, HELD, 'shop/ann'),
@@ -183,12 +186,12 @@ GOOD = [
     ({DOOR: work(until='2026-01-02T11:30:00Z')}, {DOOR: work(agent='web/bob')}, 'web/bob'),
     ({}, {NOTE: sent('web/bob', 'shop', text='The door is green.')}, 'web/bob'),
     ({NOTE: sent('web/bob', 'shop', at='2025-12-01T00:00:00Z')}, {}, 'shop/ann'),
-    ({}, {'board.yaml': 'only-for: [host/acme/web]\n', 'projects/web.yaml': WEB, NOTE: sent('web/bob', 'shop')}, 'web/bob'),
-    ({}, {**OPEN, 'projects/web.yaml': WEB, NOTE: sent('web/bob', 'shop')}, 'web/bob'),
+    ({}, {'board.yaml': 'only-for: [host/acme/web]\n', c.PROJECTS + 'web.md': WEB, NOTE: sent('web/bob', 'shop')}, 'web/bob'),
+    ({}, {**OPEN, c.PROJECTS + 'web.md': WEB, NOTE: sent('web/bob', 'shop')}, 'web/bob'),
     ({}, {**OPEN, NOTE: sent('web/bob', 'shop', published='yes')}, 'web/bob'),
     ({}, {**OPEN, NOTE: sent('web/bob', 'shop', kind='answer', answers='x', state='completed')}, 'web/bob'),
     ({**OPEN, **HELD}, {**OPEN, DOOR: work(goal='It is green', until='2026-01-02T16:00:00Z')}, 'shop/ann'),
-    ({}, {**OPEN, 'projects/web.yaml': 'since: "2026-01-02T11:59:00Z"\n'}, 'web/bob'),
+    ({}, {**OPEN, c.PROJECTS + 'web.md': c.project_file('web', {'made': {'by': 'web/bob', 'at': '2026-01-02T11:59:00Z'}})}, 'web/bob'),
 ]
 
 

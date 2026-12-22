@@ -1,0 +1,4 @@
+# For Backlog.md, which can show this board too.
+project_name: "Agent board"
+statuses: ["To Do", "In Progress", "Done"]
+check_active_branches: false

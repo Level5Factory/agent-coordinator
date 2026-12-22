@@ -97,15 +97,15 @@ def test_a_project_gets_its_name_once_it_is_known_to_be_public(both):
     known = {'PUBLIC': 'notes late', 'PRIVATE': 'desk'}
     assert 'You are late/' in both.run(second, '--board', str(both.world.shared / 'desk.git'), 'inbox', env=known)
     names = both.world.git(both.world.shared / 'desk.git', 'ls-tree', '-r', '--name-only', 'agent-board')
-    assert 'projects/late.yaml' in names and c.numbered(c.repository(str(both.world.shared / 'late.git'))) not in names
+    assert c.PROJECTS + 'late.md' in names and c.numbered(c.repository(str(both.world.shared / 'late.git'))) not in names
     assert 'no breach' in both.run(second, '--board', str(both.world.shared / 'desk.git'), tool='guard_rails', env=known)
 
 
 def test_nobody_else_can_say_that_a_project_is_public(mixed):
     number = re.search(r'You are (project-[0-9a-f]{6})/', mixed.run(mixed.attic, 'inbox'))[1]
     known = c.repository(str(mixed.world.shared / 'attic.git'))
-    mixed.world.by_hand('web/ann', lambda f: (f / 'projects' / (number + '.yaml')).write_text(
-        c.dumps({'repository': known, 'public': 'yes'})))
+    mixed.world.by_hand('web/ann', lambda f: (f / c.PROJECTS / (number + '.md')).write_text(
+        c.project_file(number, {'repository': known, 'public': 'yes'})))
     mixed.run(mixed.attic, 'tell', 'web', 'We store hats', code=3)
 
 
@@ -166,7 +166,7 @@ def test_the_history_shows_what_left_without_the_tool(mixed):
     mixed.file(mixed.vault, 'plan.md', PLAN)
     mixed.world.by_hand('web/ann', lambda f: message(f, 'web/ann', 'shop', 'News', PLAN))
     said = mixed.run(mixed.notes, tool='guard_rails', code=3)
-    assert 'no-leaks: web/ann wrote messages/' in said and 'a passage from plan.md in vault' in said and '1 breaches' in said
+    assert 'no-leaks: web/ann wrote backlog/docs/messages/' in said and 'a passage from plan.md in vault' in said and '1 breaches' in said
     fresh = mixed.world.clone('notes', 'fresh')
     said = mixed.run(fresh, tool='guard_rails', code=3, env={'PUBLIC': 'notes shop vault', 'PRIVATE': 'web'})
     assert 'left web on the board as public' in said
@@ -271,7 +271,7 @@ def test_a_copy_that_was_made_by_hand_is_found(both):
     both.run(both.vault, '--publish', 'tell', 'all', 'News from us', '--text', PLAN)
     both.world.by_hand('shop/ann', lambda f: message(f, 'shop/ann', 'web', 'News', 'So the kettle gets a second spout in March, and more'))
     said = both.run(both.web, tool='guard_rails', code=3)
-    assert said.count('no-leaks') == 1 and 'shop/ann wrote messages/' in said and 'it repeats what is on the board at' in said
+    assert said.count('no-leaks') == 1 and 'shop/ann wrote backlog/docs/messages/' in said and 'it repeats what is on the board at' in said
 
 
 def test_a_private_board_that_became_public_stops_everybody(both):
