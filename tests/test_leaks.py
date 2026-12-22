@@ -90,6 +90,17 @@ def test_a_person_says_once_that_a_project_is_public(mixed):
     assert 'its host says so' in mixed.run(mixed.vault, 'project', '--public', code=3)
 
 
+def test_a_project_gets_its_name_once_it_is_known_to_be_public(both):
+    unknown = {'PUBLIC': 'notes', 'PRIVATE': ''}
+    late, second = both.world.project('late'), both.world.clone('late', 'late-2')
+    assert 'You are project-' in both.run(late, '--board', str(both.world.shared / 'desk.git'), 'inbox', env=unknown)
+    known = {'PUBLIC': 'notes late', 'PRIVATE': 'desk'}
+    assert 'You are late/' in both.run(second, '--board', str(both.world.shared / 'desk.git'), 'inbox', env=known)
+    names = both.world.git(both.world.shared / 'desk.git', 'ls-tree', '-r', '--name-only', 'agent-board')
+    assert 'projects/late.yaml' in names and c.numbered(c.repository(str(both.world.shared / 'late.git'))) not in names
+    assert 'no breach' in both.run(second, '--board', str(both.world.shared / 'desk.git'), tool='guard_rails', env=known)
+
+
 def test_nobody_else_can_say_that_a_project_is_public(mixed):
     number = re.search(r'You are (project-[0-9a-f]{6})/', mixed.run(mixed.attic, 'inbox'))[1]
     known = c.repository(str(mixed.world.shared / 'attic.git'))
@@ -101,6 +112,19 @@ def test_nobody_else_can_say_that_a_project_is_public(mixed):
 def test_agreement_comes_first_so_that_a_rule_can_ask_for_it(mixed):
     assert 'comes first' in mixed.run(mixed.vault, '--as', 'ann', '--publish', 'tell', 'web', 'Hello', code=2)
     mixed.run(mixed.vault, '--pub', 'tell', 'web', 'Hello', code=2)
+
+
+def test_a_repository_is_private_unless_its_host_or_the_board_says_otherwise(tmp_path, monkeypatch):
+    board = c.Board.__new__(c.Board)
+    board.address, board.projects = 'https://example.com/acme/notes', {
+        'shop': {'repository': 'github.com/acme/shop', 'public': 'yes'}, 'vault': {'repository': 'github.com/acme/vault'}}
+    here = c.Here.__new__(c.Here)
+    here.public = lambda addresses: {a: True if a.endswith('/web') else None for a in addresses}
+    monkeypatch.setattr(c, 'around', lambda here: {'https://github.com/acme/web': str(tmp_path)})
+    fine = ['See https://github.com/acme/shop/pull/2', 'See acme/web#3 and Acme/Shop', 'Either/or, src/acme/x.py and acme.org/vault']
+    stopped = ['See https://github.com/acme/vault/pull/2', 'See https://github.com/other/thing', 'As in acme/plans#7',
+               'Clone ACME/plans-2.']
+    assert [t for t, _ in c.private_in(here, board, fine + stopped)] == stopped
 
 
 # ---- a public project next to a private one, as in a session that has both
@@ -124,14 +148,17 @@ def test_names_terms_and_links_of_private_projects_are_stopped(mixed):
     mixed.file(mixed.vault, c.TERMS, '# what we call things\nOperation Teacup\n')
     assert 'one of its private terms' in mixed.run(mixed.web, 'claim', 'Help with operation teacup', code=3)
     said = mixed.run(mixed.web, 'tell', 'shop', 'See https://github.com/acme/vault/issues/3.', code=3)
-    assert 'links to github.com/acme/vault' in said
+    assert 'it names github.com/acme/vault' in said
+    assert 'https://api.github.com/repos/acme/vault' in open(mixed.env['ASKED'], encoding='utf-8').read()
     mixed.run(mixed.web, 'tell', 'shop', 'See https://github.com/acme/shop/issues/3.')
+    said = mixed.run(mixed.web, 'tell', 'shop', 'See git@github.com:acme/who-knows.git', code=3)  # the host gives no clear answer
+    assert 'it names github.com/acme/who-knows' in said
 
 
 def test_a_host_is_asked_once_a_day(mixed):
     for n in range(3):
         mixed.run(mixed.web, 'tell', 'shop', 'Number %d' % n)
-    asked = open(mixed.env['ASKED'], encoding='utf-8').read().split()
+    asked = [url.rpartition('/')[2] for url in open(mixed.env['ASKED'], encoding='utf-8').read().split()]
     assert asked.count('vault') == 1 and asked.count('web') <= 2  # shop, web and notes looked once each at most
 
 
@@ -291,4 +318,7 @@ def test_only_a_clear_answer_makes_a_repository_public(monkeypatch, address, ans
         assert ask.full_url.startswith('https://') and 'acme' in ask.full_url and 'Authorization' not in ask.headers
         return io.BytesIO(json.dumps(answer).encode())
     monkeypatch.setattr(c.urllib.request, 'urlopen', urlopen)
-    assert c.public(address) is expected
+    assert c.public(c.repository(address)) is expected
+    here = c.Here.__new__(c.Here)
+    here.own, here.memory = None, {}
+    assert here.public([address]) == {address: expected}

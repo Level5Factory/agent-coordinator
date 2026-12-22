@@ -3,25 +3,30 @@
 PUBLIC and PRIVATE hold names of repositories.  The host does not know any other.  ASKED is a file that notes each question.
 With TOMORROW it is a day later.
 """
+import io
+import json
 import os
 import pathlib
 import sys
+import urllib.error
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import coordinator  # noqa: E402
 import guard_rails  # noqa: E402
 
 
-def public(address):
-    name = coordinator.repository(address).rpartition('/')[2]
+def urlopen(ask, timeout):
+    name = ask.full_url.rpartition('/')[2]
     with open(os.environ['ASKED'], 'a', encoding='utf-8') as f:
-        f.write(name + '\n')
-    return True if name in os.environ['PUBLIC'].split() else False if name in os.environ['PRIVATE'].split() else None
+        f.write(ask.full_url + '\n')
+    if name not in os.environ['PUBLIC'].split() + os.environ['PRIVATE'].split():
+        raise urllib.error.HTTPError(ask.full_url, 403, 'not now', None, None)
+    return io.BytesIO(json.dumps({'private': name not in os.environ['PUBLIC'].split()}).encode())
 
 
 today = coordinator.now()
 if 'TOMORROW' in os.environ:
     coordinator.now = lambda: today + coordinator.datetime.timedelta(days=1)
-coordinator.HOSTS['local'] = coordinator.HOSTS['github.com']  # so that it is asked at all
-coordinator.public = public
+coordinator.HOSTS['local'] = ('https://host.example.com/%s', coordinator.HOSTS['github.com'][1])  # where the tests keep repositories
+setattr(coordinator.urllib.request, 'urlopen', urlopen)
 sys.exit((guard_rails if sys.argv[1] == 'guard_rails' else coordinator).main(sys.argv[2:]))

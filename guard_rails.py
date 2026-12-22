@@ -99,7 +99,7 @@ def breaches(before, after, author, at):
     for path in sorted({p for p in {*before, *after} if before.get(p) != after.get(p)}):
         folder, _, name = path.rpartition('/')
         name = re.sub(r'\.(md|yaml)$', '', name)
-        if folder in ('seen', 'projects') and name != project:
+        if folder in ('seen', 'projects') and name != project and not (known and name == c.numbered(known)):
             breach('own-name', 'changed %s, which belongs to %s', path, name)
         if folder == 'projects' and path in after and not now.only_for:
             told = now.projects.get(name, {})
@@ -161,6 +161,7 @@ def outside(here, place, history, others):
         return out
     commit, author, at, _, after, _ = history[-1]
     board = State(after)
+    board.address = place[0]
     if board.only_for:
         if here.public([place[0]])[place[0]]:
             out.append(('right-board', commit, author, at, 'left a board for private matters where everybody can read it'))
@@ -174,7 +175,7 @@ def outside(here, place, history, others):
         name = c.project_of(author)
         board.me = c.Me(name, '', public=name in declared)
         hits += c.copied(board, [text])
-    for text, why in hits + c.private_in(here, place[0], list(texts)):
+    for text, why in hits + c.private_in(here, board, list(texts)):
         commit, author, at, path = texts[text]
         out.append(('no-leaks', commit, author, at, 'wrote %s: %s' % (path, why)))
     return out

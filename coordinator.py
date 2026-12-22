@@ -376,9 +376,9 @@ def places(here, named=None):
 
 
 # ---- what may leave a project ------------------------------------------------------------------------------------------
-def public(address):
-    """Whether everybody can read this repository, as its host says: True, False, or None if that is not known."""
-    host, _, path = repository(address).partition('/')
+def public(name):
+    """Whether everybody can read a repository, as its host says: True, False, or None if that is not known.  `name`: host/owner/name."""
+    host, _, path = name.partition('/')
     if host not in HOSTS:
         return None
     where, says = HOSTS[host]
@@ -396,7 +396,7 @@ def public(address):
 def private_in(here, board, texts):
     """[(text, why)] for each text that names a private repository, or holds a term or a passage from one next to this one.
 
-    A repository that is not known to be public counts as private.
+    A repository that is not known to be public counts as private: its host says so, or the board does.
     """
     runs = {}
     for t in texts:
@@ -404,11 +404,16 @@ def private_in(here, board, texts):
         for i in range(len(w) - RUN + 1):
             runs.setdefault(tuple(w[i:i + RUN]), t)
     heads, near = {r[0] for r in runs}, around(here)
-    links = {t: [m.replace(':', '/') for m in LINK.findall(t)] for t in texts}
+    listed = {p.get('repository') for p in board.projects.values() if p.get('public') == 'yes'}
+    owners = {tuple(known.split('/')[:2]) for known in [*map(repository, near), *filter(None, listed)] if known.partition('/')[0] in HOSTS}
+    links = {t: ['https://' + m.replace(':', '/') for m in LINK.findall(t)] + [  # or just owner/name, for an owner that is near
+        'https://%s/%s/%s' % (host, owner, name) for host, owner in owners
+        for name in re.findall(r'(?<![\w/.-])%s/([\w.-]*\w)' % re.escape(owner), t, re.I)] for t in texts}
     answers = here.public([*near, *(x for found in links.values() for x in found)])
-    hits = [(t, 'it links to %s, which is not public' % x) for t in texts for x in links[t] if answers[x] is False]
+    hits = [(t, 'it names %s, which is private or not known to be public' % repository(x)) for t in texts for x in links[t]
+            if not answers[x] and (answers[x] is False or repository(x) not in listed)]
     for address, folder in near.items():
-        if answers[address] or repository(address) == repository(board):
+        if answers[address] or repository(address) == repository(board.address):
             continue
         known = repository(address)
         name = known.rpartition('/')[2]
@@ -476,14 +481,14 @@ def leaves(board, *texts):
                 (r.stdout or r.stderr).decode('utf-8', 'replace'))[:500])
     how = ('Show your person this text: "%s". If they agree that everybody on this board may read it, run it again as: '
            'coordinator.py --publish %s ...')
-    if board.only_for and (board.openness() == PUBLIC or public(board.address)):  # asked anew: it may have changed today
+    if board.only_for and (board.openness() == PUBLIC or public(repository(board.address))):  # asked anew: it may have changed today
         raise Refused('Nothing was sent. This board is meant for private matters, but everybody can read its repository.')
     if not board.publish:
         if not board.only_for and not board.me.public:
             raise Refused('Nothing was sent. Your project is private, or not known to be public, and this board is not only for private '
                           'projects. %s\nIf everybody can read your repository, your person can say so once: coordinator.py project '
                           '--public' % (how % (line(' / '.join(texts))[:300], board.what)))
-        hits = copied(board, texts) or ([] if board.only_for else private_in(board.here, board.address, texts))
+        hits = copied(board, texts) or ([] if board.only_for else private_in(board.here, board, texts))
         if hits:
             raise Refused('Nothing was sent, because %s. %s' % (hits[0][1], how % (line(hits[0][0])[:300], board.what)))
     board.checked.update(texts)
@@ -608,10 +613,12 @@ class Board:
 
     def announce(self):
         """My project's file, if the board has none yet, or does not know yet that the project is public."""
-        there = self.projects.get(self.me.project)
-        if there is not None and (there.get('public') or not self.me.public):
-            return {}
-        return {'projects/%s.yaml' % self.me.project: dumps({**self.me.entry(), **(there or {})})}
+        there, number = self.projects.get(self.me.project), numbered(self.me.known)
+        out = {'%s/%s.yaml' % (folder, number): None for folder in ('projects', 'seen')} if (
+            number in self.projects and self.me.public and self.me.project != number) else {}  # it had no name until now
+        if there is None or self.me.public and not there.get('public'):
+            out['projects/%s.yaml' % self.me.project] = dumps({**self.me.entry(), **(there or {})})
+        return out
 
     def apply(self, edits):
         self.files = {p: t for p, t in {**self.files, **edits}.items() if t is not None}
@@ -762,6 +769,11 @@ def project_of(name):
     return name.partition('/')[0]
 
 
+def numbered(known):
+    """What a project is called where its name is nobody's business."""
+    return 'project-' + hashlib.sha256(known.encode()).hexdigest()[:6]
+
+
 def within(only_for, *names):
     """Whether one of these names fits what a board says about who may use it."""
     return any(fnmatch.fnmatchcase(n, f) for f in only_for for n in names if n)
@@ -798,7 +810,7 @@ def identity(here, given):
     words = [re.sub(r'[^a-z0-9._-]+', '-', w).strip('-._') for w in known.split('/')]
     choices = [project] if project else [c[:64] for c in (words[-1], '-'.join(words[-2:]), '-'.join(words))
                                          if NAME.fullmatch(c[:64]) and c != 'all']
-    number = 'project-' + hashlib.sha256(known.encode()).hexdigest()[:6]
+    number = numbered(known)
     is_public = here.public([here.address()])[here.address()] if here.top else None
     if is_public is None:
         is_public = here.memory.get('person-says') == 'public'
@@ -814,8 +826,9 @@ def identity(here, given):
                              'the same, by adding %s to only-for in its board.yaml.' % (shown(board.place), known))
         elif not is_public:
             return Me(project or number, agent, given=given)
-        name = project or name or (number if known and number in board.projects else None) or next(
-            (c for c in choices if c not in board.projects), None)
+        if not project and not name and any(number + '/' in t for t in board.files.values()):
+            name = number  # the others know it by that already
+        name = project or name or next((c for c in choices if c not in board.projects), None)
         if not name:
             raise Failed('Another project on the board has the name %s. Choose one with --as PROJECT/NAME.' % words[-1])
         return Me(name, agent, known, about, is_public, given)
