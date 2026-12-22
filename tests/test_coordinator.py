@@ -381,3 +381,13 @@ def test_git_does_nothing_in_the_background(three, tmp_path):
         three.run(three.shop, *args, tool=tool, env={'GIT_TRACE': str(trace)})
         said = trace.read_text(encoding='utf-8', errors='replace')
         assert ' fetch ' in said and not re.search(r'\b(maintenance run|gc --auto)\b', said)
+
+
+def test_a_board_whose_folder_has_a_number_sign_in_its_name(world):
+    lab, place = world.project('c#/lab', folder='lab'), str(world.shared / 'c#' / 'lab.git')
+    for args in (['init'], ['inbox'], ['claim', 'Paint the door'], ['--board', place, 'inbox'], ['--board', place + '#agent-board', 'inbox']):
+        world.run(lab, *args)
+    for text, branch in ((place, 'agent-board'), (place + '#team', 'team'), (str(world.shared / 'd#' / 'new.git'), 'agent-board')):
+        assert c.place_of(text) == (text[:-5] if text.endswith('#team') else text, branch)
+    assert c.place_of('https://git.example.com/acme/shop#team') == ('https://git.example.com/acme/shop', 'team')
+    assert c.places_in([c.noted((place, 'team#2'))]) == [(place, 'team#2')]

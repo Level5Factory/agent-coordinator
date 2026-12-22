@@ -107,6 +107,10 @@ def breaches(before, after, author, at):
         b, a = was.work.get(renamed.get(name, name)), now.work.get(name)
         if a == b:
             continue
+        # The files name other work by its id.  A new title there is no change here.
+        waits = [w and [state.work[n]['id'] if n in state.work else n for n in w['after']] for state, w in ((was, b), (now, a))]
+        if a and b and waits[0] == waits[1] and a == {**b, 'after': a['after']}:
+            continue
         if a is None:
             if live(b) and b['agent'] != author and name not in renamed.values():
                 breach('no-taking', 'removed %s, which %s holds', name, b['agent'])
@@ -119,8 +123,8 @@ def breaches(before, after, author, at):
         proper(a['path'], new)
         me = (author, author.partition('/')[2])  # a person who uses Backlog.md may go by the second part alone
         own = b is not None and b['state'] == 'held' and b['agent'] in me
-        same = b is not None and name not in renamed and all(a.get(k) == b.get(k) for k in (
-            'state', 'agent', 'until', 'goal', 'note', 'after', 'text'))
+        same = b is not None and name not in renamed and waits[0] == waits[1] and all(a.get(k) == b.get(k) for k in (
+            'state', 'agent', 'until', 'goal', 'note', 'text'))
         taken = a['state'] == 'held' and not (b is not None and b['state'] == 'held' and b['agent'] == a['agent'])
         if taken and a['agent'] not in me:
             breach('own-choice', 'gave %s to %s, who did not take it', name, a['agent'])

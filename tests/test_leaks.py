@@ -150,6 +150,29 @@ def test_a_list_of_terms_counts_also_where_git_ignores_it(mixed):
     mixed.run(mixed.web, 'tell', 'shop', 'The heron is out')
 
 
+def test_a_list_of_terms_counts_also_in_the_repository_that_holds_the_board(mixed):
+    (mixed.notes / '.gitignore').write_text(c.TERMS, encoding='utf-8')
+    (mixed.notes / c.TERMS).write_text('Blue Heron', encoding='utf-8')
+    mixed.run(mixed.notes, 'tell', 'all', 'The heron is out')
+    for here in (mixed.notes, mixed.web):
+        assert 'it holds one of the private terms of notes' in mixed.run(here, 'tell', 'all', 'Blue Heron ships in May', code=3)
+    mixed.world.by_hand('notes/ann', lambda f: message(f, 'notes/ann', 'all', 'News', 'Blue Heron ships in May'))
+    said = mixed.run(mixed.notes, tool='guard_rails', code=3)
+    assert 'no-leaks: notes/ann wrote' in said and 'it holds one of the private terms of notes' in said
+    (mixed.notes / c.TERMS).write_text('re:(', encoding='utf-8')
+    assert 'What is private here is not known' in mixed.run(mixed.notes, 'tell', 'all', 'Hello', code=1)
+
+
+def test_a_person_is_shown_all_of_what_was_stopped(mixed):
+    long = ' '.join('part-%d' % n for n in range(400))
+    for here, wanted in ((mixed.vault, long + ' and the vault'), (mixed.web, long + ' and the vault')):
+        said = mixed.run(here, 'tell', 'shop', 'About acme-vault-2', '--text', wanted, code=3)
+        assert wanted in said and (here == mixed.web or 'About acme-vault-2 / ' in said)
+    mixed.file(mixed.attic, c.TERMS, 'Blue Heron')
+    said = mixed.run(mixed.web, 'tell', 'shop', 'Our vault', '--text', 'A blue heron', code=3)
+    assert 'Our vault / A blue heron' in said and 'it names' in said and 'private terms of attic' in said
+
+
 def test_nothing_is_sent_if_a_private_file_cannot_be_read(tmp_path, monkeypatch):
     world = tmp_path / 'vault'
     world.mkdir()
@@ -272,6 +295,16 @@ def test_a_host_is_asked_once_a_day(mixed):
         mixed.run(mixed.web, 'tell', 'shop', 'Number %d' % n)
     asked = [url.rpartition('/')[2] for url in open(mixed.env['ASKED'], encoding='utf-8').read().split()]
     assert asked.count('vault') == 2 and asked.count('web') <= 2  # shop and web, each once
+
+
+@pytest.mark.parametrize('command', [('inbox',), ('claim', 'Paint the door', '--goal', 'It is green')])
+def test_one_command_asks_a_silent_host_once(mixed, command):
+    asked, outside = pathlib.Path(mixed.env['ASKED']), mixed.world.work
+    for here, name in ((mixed.web, ()), (outside, ('--as', 'shop/ann', '--board', str(mixed.world.shared / 'notes.git')))):
+        asked.write_text('', encoding='utf-8')
+        mixed.run(here, *name, *command, env={**SILENT, 'TOMORROW': 'yes'}, code=3 if name and command[0] == 'claim' else 0)
+        urls = asked.read_text(encoding='utf-8').split()
+        assert urls and len(urls) == len(set(urls))
 
 
 def test_the_history_shows_what_left_without_the_tool(mixed):
@@ -769,5 +802,5 @@ def test_only_a_clear_answer_makes_a_repository_public(monkeypatch, address, ans
     monkeypatch.setattr(c.urllib.request, 'urlopen', urlopen)
     assert c.public(c.repository(address)) is expected
     here = c.Here.__new__(c.Here)
-    here.own, here.top, here.memory = None, None, {}
+    here.own, here.top, here.memory, here.heard = None, None, {}, {}
     assert here.public([address]) == {address: expected}

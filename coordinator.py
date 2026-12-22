@@ -420,6 +420,7 @@ class Here:
         self.top = self.own = self.common = None
         self.closed = said(r) if r.returncode and b'not a git repository' not in r.stderr else ''  # such as one of another user
         self.memory = {}
+        self.heard = {}  # what the git hosts said since this command began, also if that was nothing
         if r.returncode == 0:
             top, own, common = r.stdout.decode('utf-8', 'replace').splitlines()
             self.top, self.own, self.common = top, own, os.path.abspath(os.path.join(self.folder, common))
@@ -460,18 +461,23 @@ class Here:
         return os.path.abspath(os.path.join(self.top, url)) if is_path(url) else url
 
     def public(self, addresses):
-        """{address: whether everybody can read it, or None}.  A host is asked once a day.  While it gives no answer, its last one counts."""
+        """{address: whether everybody can read it, or None}.
+
+        A host is asked once a day.  While it gives no answer, its last one counts, and each command asks it once more.
+        """
         today, known = stamp(now())[:10], {a: repository(a) for a in addresses}
         own = repository(self.address()) if self.top and self.memory.get('person-says') == 'public' else None
         yes, no, old = (set(as_list(self.memory.get(k))) for k in ('public', 'private', 'to-ask'))
         old = old if self.memory.get('asked') == today else yes | no
-        ask = sorted({n for n in known.values() if (n in old or n not in yes | no) and n.partition('/')[0] in HOSTS})
+        ask = sorted({n for n in known.values() if n not in self.heard and (n in old or n not in yes | no) and n.partition('/')[0] in HOSTS})
         if ask:
             with concurrent.futures.ThreadPoolExecutor(NEARBY) as pool:
-                answers = {n: answer for n, answer in zip(ask, pool.map(public, ask)) if answer is not None}
+                self.heard.update(zip(ask, pool.map(public, ask)))
+            answers = {n: self.heard[n] for n in ask if self.heard[n] is not None}
             yes, no = yes - set(answers) | {n for n in answers if answers[n]}, no - set(answers) | {n for n in answers if not answers[n]}
             self.remember(**{'asked': today, 'public': sorted(yes), 'private': sorted(no), 'to-ask': sorted(old - set(answers))})
-        return {a: False if n in no else True if n in yes or n == own else None for a, n in known.items()}
+        last = {**dict.fromkeys(filter(None, [own]), True), **dict.fromkeys(yes, True), **dict.fromkeys(no, False)}
+        return {a: last.get(n) if self.heard.get(n) is None else self.heard[n] for a, n in known.items()}
 
     def about(self):
         """The first sentence of text in the README."""
@@ -536,9 +542,21 @@ def shown(place):
 
 
 def place_of(text):
-    address, mark, branch = text.partition('#')
-    address = os.path.abspath(os.path.expanduser(address)) if is_path(address) else address
-    return address, branch if mark else BRANCH
+    """The board that a person means by ADDRESS or ADDRESS#BRANCH.  The name of a folder can hold a # too."""
+    if not is_path(text.partition('#')[0]):
+        address, _, branch = text.partition('#')
+        return address, branch or BRANCH
+    m = None if os.path.exists(os.path.expanduser(text)) else re.fullmatch(r'(.*)#([^/\\#]+(?:/[^/\\#]+)*)', text)
+    return os.path.abspath(os.path.expanduser(m[1] if m else text)), m[2] if m else BRANCH
+
+
+def noted(place):
+    """A board as a checkout remembers it.  A branch holds no space, so what follows the first one is the address, whatever it holds."""
+    return '%s %s' % (place[1], place[0])
+
+
+def places_in(notes):
+    return [(address, branch) for branch, _, address in (n.partition(' ') for n in as_list(notes)) if address]
 
 
 def same(place):
@@ -597,12 +615,12 @@ def places(here, named=None):
     It looks for them once a day.  A board that it cannot find, but that was used once, stays known: see `keep`.
     """
     today, memory, silent = stamp(now())[:10], here.memory, []
-    told, found = (list(map(place_of, as_list(memory.get(k)))) for k in ('told', 'found'))
+    told, found = (places_in(memory.get(k)) for k in ('told', 'found'))
     usual = [place_of(b) for b in [os.environ.get('COORDINATOR_BOARD')] if b]
     if memory.get('looked') != today or not found + told + usual:
         new, silent = find(here)
         found = new + [p for p in found if p[0] in silent]
-        here.remember(looked=today, found=['%s#%s' % p for p in found])
+        here.remember(looked=today, found=list(map(noted, found)))
     out, chosen = list({same(p): p for p in found + told + usual}.values()), None
     if named:
         fit = [p for p in out if same(p) == same(place_of(named))] or [p for p in out if folder_name(p[0]).lower() == named.lower()]
@@ -621,7 +639,7 @@ def places(here, named=None):
 
 def keep(here, place):
     """Know this board from now on.  Only for one that was used: whoever just looks at a board has not joined it."""
-    here.remember(told=list(dict.fromkeys([*as_list(here.memory.get('told')), '%s#%s' % place])))
+    here.remember(told=list(dict.fromkeys([*as_list(here.memory.get('told')), noted(place)])))
 
 
 # ---- what may leave a project ------------------------------------------------------------------------------------------
@@ -684,13 +702,11 @@ def private_in(here, board, texts, own=None):
     for address, folder in ((a, f) for a, folders in near.items() for f in folders):
         known = repository(address)
         name, listing, files = known.rpartition('/')[2], os.path.join(folder, TERMS), []
-        if known == repository(board.address):
-            continue
         if not answers[address]:
             files = git('ls-files', '-z', '-c', '-o', '--exclude-standard', folder=folder).stdout.decode('utf-8', 'replace').split('\0')
         ours = terms(listing) if TERMS in files or os.path.lexists(listing) else []  # git may ignore it, so it can be in a public one too
         hits += [(t, 'it holds one of the private terms of %s' % name) for t in texts if any(re.search(s, plain[t], re.I | re.M) for s in ours)]
-        if answers[address]:
+        if answers[address] or known == repository(board.address):  # whoever reads a board can read the rest of its repository too
             continue
         why = '%s, which is private or not known to be public' % name
         words = [] if known.startswith('local/') else [known.partition('/')[2]]
@@ -841,17 +857,19 @@ def leaves(board, *texts, agreed=None):
     def stop(why, text):
         raise Refused('Nothing was sent, because %s. Show your person this text, and the board that it was for, %s. Only they can decide '
                       'whether everybody there may read it. Until then, go on without it. What they can do: %s\n    | %s' % (
-                          why, shown(board.place), STAYS, line(text)[:300]))
+                          why, shown(board.place), STAYS, line(text)))  # all of it, because they agree to all of it
 
     if not (board.publish if agreed is None else agreed):
         if not board.only_for and not board.me.public:
             stop('your project is private, or not known to be public, and this board is not only for private projects', ' / '.join(texts))
         try:
-            hits = copied(board, texts) or ([] if board.only_for else private_in(board.here, board, texts))
+            hits = copied(board, texts) + ([] if board.only_for else private_in(board.here, board, texts))
         except Failed as e:
             raise Failed('Nothing was sent. %s' % e)
         if hits:
-            stop(hits[0][1], hits[0][0])
+            whys = list(dict.fromkeys(why for _, why in hits))
+            stop('; '.join(whys[:3]) + ('; and %d more like that' % (len(whys) - 3) if whys[3:] else ''),
+                 ' / '.join(t for t in texts if t in dict(hits)))
     board.checked.update(texts)
 
 
@@ -2378,7 +2396,7 @@ def main(argv=None):
                 return 0
             for b in boards[0].all():
                 trust(b)
-            if chosen and '%s#%s' % chosen not in as_list(here.memory.get('found')):
+            if chosen and noted(chosen) not in as_list(here.memory.get('found')):
                 keep(here, chosen)
             if a.publish and len(boards) > 1 and not chosen:  # the one that the person saw may be out of reach now
                 raise Failed('Your person agreed to one board. Say which one, with --board:\n  %s' % '\n  '.join(map(shown, known)))

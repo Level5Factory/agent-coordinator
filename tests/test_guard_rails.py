@@ -263,6 +263,7 @@ def work(state='held', agent='shop/ann', until='2026-01-02T15:00:00Z', title='Pa
 DOOR, WALL, NOTE = (c.TASKS + 'task-paint-the-door.md', c.TASKS + 'task-paint-the-wall.md', c.MESSAGES + '20260102-115900-web-abc123.md')
 ASKED = c.MESSAGES + '20260102-115800-shop-abc122.md'
 HELD = {DOOR: work(goal='It is green')}
+AFTER = work(title='Paint the wall', after=['task-paint-the-door'])
 FREE = {DOOR: work('free', agent=None, until=None, goal='It is green')}
 TAKEN = {DOOR: re.sub('updated_date: .*', 'updated_date: "2026-01-02T12:00:00Z"', work(agent='bob', goal='It is green'))}  # by Backlog.md
 PLANNED = {DOOR: work('free', agent=None, until=None, goal='It is green', **{'planned-by': 'shop/ann'})}
@@ -321,6 +322,7 @@ BAD = [
     ('plain-files', {}, {'backlog/completed/task-1 - x.md': work()}, 'web/bob'),
     ('fixed-limits', {'board.yaml': FOR_ALL}, {'board.yaml': 'format: 2\n'}, 'web/bob'),
     ('no-taking', HELD, {DOOR: HELD[DOOR].replace('Paint the door', 'Paint the gate')}, 'web/bob'),  # with a new title it is other work
+    ('no-taking', {WALL: AFTER}, {WALL: AFTER.replace('task-paint-the-door', 'task-paint-the-roof')}, 'web/bob'),
 ]
 GOOD = [
     (FREE, HELD, 'shop/ann'),
@@ -345,6 +347,7 @@ GOOD = [
     ({}, {**OPEN, c.PROJECTS + 'web.md': c.project_file('web', {'made': {'by': 'web/bob', 'at': '2026-01-02T11:59:00Z'}})}, 'web/bob'),
     (HELD, {DOOR: HELD[DOOR].replace('Paint the door', 'Paint the gate')}, 'shop/ann'),
     (PLANNED, {DOOR: PLANNED[DOOR].replace('Paint the door', 'Paint the gate')}, 'web/bob'),
+    ({DOOR: work('done'), WALL: AFTER}, {DOOR: work('done').replace('Paint the door', 'Paint the gate'), WALL: AFTER}, 'web/bob'),
     (FREE, TAKEN, 'web/bob'),
     (TAKEN, {DOOR: work('done', agent='bob', goal='It is green', note='A photo')}, 'web/bob'),
     ({**OPEN, ASKED: sent('shop/ann', 'web', 'We paint in March')}, {

@@ -79,5 +79,5 @@ export COORDINATOR_CHECK="my-verifier check -"
 - **Watch other ways out.** An agent could write the same text into a commit, an issue or a file. The tool only sees what goes through it.
 - **See that a repository has two homes.** It counts as public or private by its remote `origin`, or by the first one if there is none of that name.
 - **Know what was before.** A new checkout takes a board as it is when it first sees it, so it cannot tell that somebody changed who may use it. The check of the history can: it reports each change to `board.yaml`.
-- **Notice at once that a repository became private.** The git host is asked once a day, and while it gives no answer, its last one counts.
+- **Notice at once that a repository became private.** The git host is asked once a day. While it gives no answer, its last one counts, and each command asks once more.
 - **Take something back.** Removing a file from a board leaves it in git's history. Treat it as known, and change any key that was in it.
