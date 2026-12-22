@@ -141,6 +141,30 @@ def test_a_plain_name_of_a_private_repository_is_stopped_unless_the_project_uses
     mixed.run(mixed.web, 'tell', 'shop', 'Open the vault', code=3)
 
 
+def test_a_list_of_terms_counts_also_where_git_ignores_it(mixed):
+    for here, term in ((mixed.web, 'Blue Heron'), (mixed.vault, 'Red Heron')):
+        (here / '.gitignore').write_text(c.TERMS, encoding='utf-8')
+        (here / c.TERMS).write_text(term, encoding='utf-8')
+    for text in ('The blue-heron is out', 'RedHeron is next'):
+        assert 'it holds one of the private terms of' in mixed.run(mixed.web, 'tell', 'shop', text, code=3)
+    mixed.run(mixed.web, 'tell', 'shop', 'The heron is out')
+
+
+def test_nothing_is_sent_if_a_private_file_cannot_be_read(tmp_path, monkeypatch):
+    world = tmp_path / 'vault'
+    world.mkdir()
+    c.git('init', '-q', folder=str(world))
+    (world / 'plan.md').write_text(PLAN, encoding='utf-8')
+    board, here = c.Board.__new__(c.Board), c.Here.__new__(c.Here)
+    board.address, board.projects, here.public = '/srv/notes', {}, lambda addresses: dict.fromkeys(addresses)
+    monkeypatch.setattr(c, 'around', lambda here: ({'https://git.example.com/acme/vault': [str(world)]}, []))
+    assert 'a passage from plan.md' in c.private_in(here, board, [PLAN])[0][1]
+    real = open
+    monkeypatch.setattr('builtins.open', lambda path, *a, **k: real('/no/such/file') if str(path).endswith('plan.md') else real(path, *a, **k))
+    with pytest.raises(c.Failed, match='plan.md cannot be read'):
+        c.private_in(here, board, [PLAN])
+
+
 def test_the_check_of_the_history_looks_for_a_plain_name_only_where_it_can_tell(mixed):
     for who in ('web', 'shop'):
         mixed.world.by_hand(who + '/ann', lambda f, who=who: message(
@@ -187,7 +211,7 @@ def test_names_terms_and_links_of_private_projects_are_stopped(mixed):
     mixed.world.project('blue-lantern')
     assert 'it names blue-lantern' in mixed.run(mixed.web, 'tell', 'shop', 'Ask Blue-Lantern first', code=3)
     mixed.file(mixed.vault, c.TERMS, '# what we call things\nOperation Teacup\n')
-    assert 'one of its private terms' in mixed.run(mixed.web, 'claim', 'Help with operation teacup', code=3)
+    assert 'one of the private terms' in mixed.run(mixed.web, 'claim', 'Help with operation teacup', code=3)
     said = mixed.run(mixed.web, 'tell', 'shop', 'See https://github.com/acme/vault/issues/3.', code=3)
     assert 'it names github.com/acme/vault' in said
     assert 'https://api.github.com/repos/acme/vault' in open(mixed.env['ASKED'], encoding='utf-8').read()
@@ -268,7 +292,7 @@ def test_private_terms_are_found_however_they_are_written(mixed):
     for code in ('utf-8', 'utf-8-sig', 'utf-16'):
         path.write_text('Operation Teacup\nsamovar\n', encoding=code)
         for text in ('It is operation\nteacup', 'A samovar-based one', 'The *Operation  Teacup*'):
-            assert 'holds one of its private terms' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3)
+            assert 'holds one of the private terms' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3)
         mixed.run(mixed.web, *fine)
     path.unlink()  # git still lists it, so it cannot be known what must not leave
     assert 'Nothing was sent. What is private here is not known' in mixed.run(mixed.web, *fine, '--text', 'One more', code=1)
@@ -278,7 +302,7 @@ def test_a_list_of_private_terms_can_hold_patterns(mixed):
     path = mixed.vault / c.TERMS
     mixed.file(mixed.vault, c.TERMS, '# ours\nBlue Heron\nre:\\bhx-\\d+\nre:^tea: \nCaf\u00e9 Nine\nzone:+0000\nauthor:.*@acme\\.example\nprivate:acme/x\n')
     for text in ('See HX-12', 'A BlueHeron', 'blue_heron again', 'First\nTea: now', 'At Cafe\u0301 nine'):
-        assert 'holds one of its private terms' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3), text
+        assert 'holds one of the private terms' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3), text
     mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', 'Two blue herons, hx-a, green tea: 2 cups, private: no, zone:+0000')
     for wrong, why in (('re:(', 'line 2 is not a pattern'), ('re:', 'line 2 is not a pattern'), ('Heron # a bird', 'line 2 has a comment')):
         path.write_text('Teacup\n%s\n' % wrong)
@@ -292,7 +316,7 @@ def test_every_checkout_of_a_private_repository_counts(mixed):
         assert 'a passage from plan.md in vault' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3)
     mixed.world.git(mixed.vault, 'worktree', 'add', '-q', '-b', 'more', '../vault3')
     mixed.file(mixed.world.work / 'vault3', 'private-terms.txt', 'samovar\n')
-    assert 'one of its private terms' in mixed.run(mixed.web, 'tell', 'shop', 'A samovar', code=3)
+    assert 'one of the private terms' in mixed.run(mixed.web, 'tell', 'shop', 'A samovar', code=3)
 
 
 @pytest.mark.parametrize('about', ['Checks your code, and lets you ignore the rules for one line.', PLAN, 'Use it with token=' + 'abc123def456ghi'])

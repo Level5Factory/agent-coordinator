@@ -680,33 +680,40 @@ def private_in(here, board, texts, own=None):
     hits = [(t, 'it names %s, which is private or not known to be public' % repository(x)) for t in texts for x in links[t]
             if not answers[x] and (answers[x] is False or repository(x) not in listed)]
     for address, folder in ((a, f) for a, folders in near.items() for f in folders):
-        if answers[address] or repository(address) == repository(board.address):
-            continue
         known = repository(address)
-        name = known.rpartition('/')[2]
+        name, listing, files = known.rpartition('/')[2], os.path.join(folder, TERMS), []
+        if known == repository(board.address):
+            continue
+        if not answers[address]:
+            files = git('ls-files', '-z', '-c', '-o', '--exclude-standard', folder=folder).stdout.decode('utf-8', 'replace').split('\0')
+        ours = terms(listing) if TERMS in files or os.path.lexists(listing) else []  # git may ignore it, so it can be in a public one too
+        hits += [(t, 'it holds one of the private terms of %s' % name) for t in texts if any(re.search(s, plain[t], re.I | re.M) for s in ours)]
+        if answers[address]:
+            continue
         why = '%s, which is private or not known to be public' % name
         words = [] if known.startswith('local/') else [known.partition('/')[2]]
         plain_word = re.fullmatch('[a-z]{1,9}', name)
         words += [name] if name != BRANCH and not plain_word else []
-        files = git('ls-files', '-z', '-c', '-o', '--exclude-standard', folder=folder).stdout.decode('utf-8', 'replace').split('\0')
-        signs = [r'(?<![\w-])%s(?![\w-])' % re.escape(w) for w in words] + (
-            terms(os.path.join(folder, TERMS)) if TERMS in files else [])
-        hits += [(t, 'it names %s, or holds one of its private terms' % why) for t in texts
-                 if any(re.search(s, plain[t], re.I | re.M) for s in signs) or plain_word and (own is None or t in own) and re.search(
-                     r'(?<![\w-])%s(?![\w-])' % name, plain[t], re.I) and not usual(here, name)]
+        hits += [(t, 'it names %s' % why) for t in texts if any(spoken(w, plain[t]) for w in words) or plain_word and (
+            own is None or t in own) and spoken(name, plain[t]) and not usual(here, name)]
         for path in filter(None, files if runs else ()):
             full = os.path.join(folder, path)
+            if os.path.islink(full) or not os.path.isfile(full) or os.path.getsize(full) > LARGEST:
+                continue
             try:
-                if os.path.islink(full) or os.path.getsize(full) > LARGEST:
-                    continue
                 with open(full, 'rb') as f:
                     data = f.read()
-            except OSError:
-                continue
+            except OSError as e:
+                raise Failed('What is private here is not known, because %s cannot be read: %s' % (full, e.strerror))
             w = [] if b'\0' in data[:8000] else tokens(data.decode('utf-8', 'replace'))
             hits += sorted({(t, 'it holds a passage from %s in %s' % (path, why)) for i, first in enumerate(w) if first in heads
                             for t in runs.get(tuple(w[i:i + RUN]), ())})
     return hits
+
+
+def spoken(name, text):
+    """Whether a text holds a name, and not only as a part of a longer one."""
+    return re.search(r'(?<![\w-])%s(?![\w-])' % re.escape(name), text, re.I)
 
 
 def usual(here, word):
@@ -828,7 +835,6 @@ def leaves(board, *texts, agreed=None):
                       'whether everybody there may read it. Until then, go on without it. What they can do: %s\n    | %s' % (
                           why, shown(board.place), STAYS, line(text)[:300]))
 
-    closed(board)
     if not (board.publish if agreed is None else agreed):
         if not board.only_for and not board.me.public:
             stop('your project is private, or not known to be public, and this board is not only for private projects', ' / '.join(texts))
@@ -994,6 +1000,7 @@ class Board:
             if self.barred:
                 raise Failed(self.barred)
             trust(self)  # that can have changed since this command began, or since the last try
+            closed(self)
             if self.me.given and not any(self.me.full in t for t in self.files.values()):
                 leaves(self, self.me.given.replace('/', ' '))  # a name that somebody chose can tell something too
             read = shown_to_me(self) - self.seen.get(self.me.project, set())
@@ -1009,8 +1016,6 @@ class Board:
         there, mine, number = self.projects.get(self.me.project), self.me.entry(), numbered(self.me.known)
         out = {PROJECTS + number + '.md': None, 'seen/%s.yaml' % number: None} if (
             number in self.projects and self.me.public and self.me.project != number) else {}  # it had no name until now
-        if there is None:
-            closed(self)
         if there is None or any(mine.get(k) and not there.get(k) for k in ('public', 'wiki')):
             out[PROJECTS + self.me.project + '.md'] = project_file(self.me.project, self.my_entry())
         return out
@@ -2219,6 +2224,7 @@ def init(here, a, place, folder):
         board.read()
         if board.barred:
             raise Failed(board.barred)
+        closed(board)
         if board.me.given:
             leaves(board, board.me.given.replace('/', ' '))
         board.files = {}
