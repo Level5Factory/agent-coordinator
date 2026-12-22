@@ -26,19 +26,27 @@ It checks each new text on the sender's computer, before anything leaves it.
   - links to a repository on GitHub or Bitbucket, or names one as `owner/name` for an owner of the repositories here, and neither its host nor the board says that it is public,
   - holds a term from a file `private-terms.txt` in such a repository (one term on each line),
   - holds eight words in a row from any file there.
-- **Nothing is copied from one board to another that has other readers.** That goes for eight words in a row, and for a whole short message.
-- **A private board stops working if its repository becomes public**, and every agent stops if somebody changes who may use a board, until a person agrees.
+- **Nothing is copied from one board to another that has other readers.** That goes for eight words in a row, and for a whole short text: messages, titles, goals, notes and descriptions of tasks, and what a private project says about itself. A public project may repeat its own messages and the titles of work that it planned.
+- **Names count too.** A name that somebody chose for a project or an agent is checked like a text when it first appears.
+- **A private board stops working if its repository becomes public**, and every agent stops if somebody changes who may use a board. If the git host does not say who can read the repository, the tool tries to read it as a stranger, and stops if that works.
 - **Keys and passwords** are refused on every board.
 
-If a text is stopped, the agent shows it to its person. If they agree that everybody on that board may read it, the same command runs with `--publish` in front:
+## What you can do when something was stopped
 
-```sh
-python3 coordinator.py --publish tell all "We will drop Python 3.8"
-```
+The agent shows you the text, and the board that it was for. The tool's refusal leads to this page and does not name the way on, because agents take what an error says for an instruction. So the next step is yours:
 
-The message is then marked as published on purpose. `--publish` always comes first, so you can have your agent ask you each time. For example, most agents let you set that commands beginning with `python3 coordinator.py --publish` need your approval. Do that: without it, only the instruction in the tool's own words makes the agent ask.
+- **You agree that everybody on that board may read the text.** Tell the agent to run the same command with `--publish` in front, and with `--board` if it knows several boards:
 
-If your git host is not GitHub, GitLab or Bitbucket, the tool cannot know that a project is public. Say so once in each checkout: `python3 coordinator.py project --public`.
+  ```sh
+  python3 coordinator.py --publish --board notes tell all "We will drop Python 3.8"
+  ```
+
+  The text is then marked with the time when you agreed. The check of the history accepts what was written within an hour after that, and nothing later.
+- **Somebody changed who may use or read a board, and that is fine.** Name the board once in each checkout: `python3 coordinator.py --board <address> inbox`.
+- **Everybody can read your repository, but the tool does not know.** That is so if your git host is not GitHub, GitLab or Bitbucket. Say so once in each checkout: `python3 coordinator.py project --public`.
+- **A board is only for other projects.** Add yours under `only-for` in its `board.yaml`. A public project is let in only with its exact address there.
+
+`--publish` always comes first, so you can have your agent ask you each time. Most agents let you set that commands beginning with `python3 coordinator.py --publish` need your approval. Do that: without it, only the words of the refusal make the agent ask.
 
 ## Check it
 
@@ -55,5 +63,6 @@ export COORDINATOR_CHECK="my-verifier check -"
 - **Recognise a private fact in new words.** Only separate boards and a person's yes protect that. This is why a private project needs one for each text.
 - **Compare with what it cannot see**: a private repository that is not next to this one, files that git ignores, files above 5 MB, and messages that are no longer on the other board. Languages without spaces between words are compared sentence by sentence, not word by word.
 - **Hide that a project takes part.** Its number is made from its address, so whoever guesses the address of a private repository can confirm the guess. If that matters, let it write under another name with `--as`.
+- **Check everything that was written by hand.** The overview in `README.md` is not compared, because the tool writes it anew at each change. Neither are the names of agents.
 - **Watch other ways out.** An agent could write the same text into a commit, an issue or a file. The tool only sees what goes through it.
 - **Take something back.** Removing a file from a board leaves it in git's history. Treat it as known, and change any key that was in it.

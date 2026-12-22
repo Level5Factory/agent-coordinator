@@ -31,7 +31,7 @@ longest-inbox: 20000
 # A message that everybody dealt with is removed after this many days.
 keep-days: 14
 
-# Any other message, and unplanned work that nobody holds, is removed after this many days.
+# Any other message, finished work, and unplanned work that nobody holds, is removed after this many days.
 keep-open-days: 90
 
 # Patterns (regular expressions) of text that must not be sent here, besides keys and passwords.

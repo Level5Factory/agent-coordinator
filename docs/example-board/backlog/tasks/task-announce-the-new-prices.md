@@ -4,9 +4,9 @@ id: task-announce-the-new-prices
 title: "Announce the new prices"
 status: "To Do"
 assignee: []
-reporter: web/3990f7
+reporter: web/0aa389
 dependencies: [task-show-the-prices-with-tax]
-updated_date: "2026-12-22T13:55:40Z"
+updated_date: "2026-12-22T14:51:51Z"
 ---
 
 ## Acceptance Criteria

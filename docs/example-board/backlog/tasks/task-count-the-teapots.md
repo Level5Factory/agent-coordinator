@@ -3,7 +3,8 @@ type: task
 id: task-count-the-teapots
 title: "Count the teapots"
 status: "Done"
-assignee: [shop/e1e2ca]
+assignee: [shop/20acde]
+reporter: shop/20acde
 note: "There are 41, see the stock list"
-updated_date: "2026-12-22T13:55:41Z"
+updated_date: "2026-12-22T14:51:53Z"
 ---

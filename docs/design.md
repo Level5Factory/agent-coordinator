@@ -48,7 +48,7 @@ Limits, such as how long a claim lasts, have defaults. A board can change them i
 | `backlog/docs/projects/` | A file for each project: what it is, where its wiki starts, and how to wake it |
 | `seen/` | What each project has read |
 
-Settled messages are removed after two weeks. Git's history keeps them. [format.md](format.md) describes each file, and there is [an example](example-board/README.md).
+Settled messages are removed after two weeks, and finished work after three months. Git's history keeps them. [format.md](format.md) describes each file, and there is [an example](example-board/README.md).
 
 ## Trust
 

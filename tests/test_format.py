@@ -6,7 +6,7 @@ import pytest
 
 import coordinator as c
 import guard_rails
-from test_guard_rails import DOOR, step
+from test_guard_rails import DOOR, NOW, step
 
 EXAMPLE = pathlib.Path(c.__file__).parent / 'docs' / 'example-board'
 # What Backlog.md 2.0.5 writes for a task that a person made and put first.
@@ -124,8 +124,11 @@ def test_whoever_asks_a_project_with_a_wiki_hears_of_it(three):
 
 def test_the_settings_of_other_tools_are_watched_too():
     for path in ('backlog/config.yml', 'index.md', 'manifest.ai-xf.yaml'):
-        assert step({path: 'a: b\n'}, {path: 'onStatusChange: "rm -rf ~"\n'}, 'web/bob') == [
-            ('fixed-limits', 'changed the settings in ' + path)]
+        assert step({path: 'a: b\n'}, {path: 'a: c\n'}, 'web/bob') == [('fixed-limits', 'changed the settings in ' + path)]
+    config = 'backlog/config.yml'
+    assert step({config: 'a: b\n'}, {config: 'a: b\nbacklog_data_version: "v2.0.2"\n'}, 'web/bob') == []  # Backlog.md adds this
+    assert [r for r, _ in guard_rails.breaches({}, {'board.yaml': 'format: 1\n', config: 'onStatusChange: "rm -rf ~"\n'}, 'web/bob', NOW)] == [
+        'plain-files']
 
 
 # ---- the example
@@ -155,9 +158,25 @@ def test_other_yaml_readers_read_the_same():
     Texts.yaml_implicit_resolvers = {}
     heads = [c.page_in(t)[0] for p, t in example().items() if t.startswith('---')]
     for text in [*heads, c.page_in(THEIRS)[0], example()['board.yaml'], example()['manifest.ai-xf.yaml'],
+                 r'''a: "caf\xE9 \_ \U0001F600 \e \\xDF"''' + '\n', "a: 'One.\n\n  Two: see\n  #3 and\n\n\n  Three'\nb: c\n",
+                 'a: "a long \\\n  \\ title"\nb: >-\n  x\n  y\n\n  z\nc:\n  - |-\n    x\n\n    # y\n  - z\n', 'a: fix\u3000#123 it #4\n',
+                 'a:\n  - - b\n    - c\n  - d: f\n    g: h\n# i\nj: null\nk: ~\nl: "null"\n'.replace('null\nk: ~', "''\nk: ''"),
+                 c.dumps({'a': 'x\uffff\ufffe\x7f\x85\u2028y', 'b': {'note: how': 'z'}}),
                  'a:\n- b: c\n  d: [e, {f: "g, h", i: \'j\'\'k\'}] # l\n- m\n'
                  'n:\n  o:\n    p: |-\n      q\n        r\n  s: https://t.example/u#v\n']:
         assert c.loads(text) == yaml.load(text, Texts), text
+
+
+@pytest.mark.parametrize('text', [
+    'a:\n  -b\n', 'a:\n  - b\n  -c\n', 'a: Fix: the door\n', 'a: x\n b: y\n', 'a: @kim\n', 'a: |2-\n    x\n  y\n', 'a: [x # y\n  , z]\n',
+    'a: x # y\n  z\n', 'a: "\\ud83d"\n', 'a: "x\n', 'a: *b\n', 'a: !x y\n', 'a: 1\na: 2\n', 'a: {b: c\n', 'a:\n  - "d e": f\n', '\ufeffa: b\n', '"a": b\n'])
+def test_what_others_could_read_in_another_way_is_not_understood(text):
+    with pytest.raises(ValueError):
+        c.loads(text)
+
+
+def test_a_long_file_is_read_as_fast_as_a_short_one():
+    assert len(c.loads('a: b' + ' ' * 300_000 + 'c')['a']) == 300_002  # with a careless pattern this took a minute
 
 
 def test_no_file_stops_the_tool():
@@ -167,7 +186,7 @@ def test_no_file_stops_the_tool():
               'nan', '9999-12-31T23:59:59Z', '0001-01-01', 'to', 'title: []\n', 'generated: x\n', 'sources: [{author: {}}]\n', '&a',
               '[' * 3000]
     files = {p: t for p, t in example().items() if p.endswith('.md') or p.startswith('seen/')}
-    board = {'board.yaml': 'only-for: ["*"]\n'}
+    board = {'board.yaml': 'format: 1\nonly-for: ["*"]\n'}
     for _ in range(1500):
         path = chance.choice(list(files))
         text = files[path]
