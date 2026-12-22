@@ -271,6 +271,21 @@ def test_the_first_line_of_a_readme_is_left_out_if_it_cannot_be_on_a_board(mixed
     assert 'no breach' in mixed.run(mixed.notes, tool='guard_rails')
 
 
+def test_the_first_line_of_a_readme_never_goes_around_the_check(mixed):
+    mixed.file(mixed.vault, 'plan.md', PLAN)
+    mixed.env['PUBLIC'] += ' lint-1 lint-2 lint-3'
+    one, two, three = (mixed.world.project('lint-%d' % n, PLAN) for n in (1, 2, 3))
+    mixed.run(one, 'project', '--wake', 'Knock twice')
+    mixed.run(two, 'inbox')
+    (two / 'openwiki').mkdir()
+    mixed.file(two, c.WIKI, 'Hello')
+    mixed.run(two, 'tell', 'shop', 'We have a wiki now')
+    mixed.run(three, '--publish', 'tell', 'shop', 'Your person saw only this')
+    for text in ('Knock twice', 'wiki: "%s"' % c.WIKI, 'Your person saw only this'):
+        assert text in mixed.board()
+    assert 'second spout' not in mixed.board()
+
+
 def test_a_project_shows_nothing_on_a_private_board_that_a_stranger_can_read(mixed):
     mixed.env['PRIVATE'] = ''
     plaza = mixed.world.project('plaza')
@@ -470,10 +485,26 @@ def test_a_private_board_that_became_public_stops_everybody(both):
 def test_a_host_that_does_not_say_is_tried_as_a_stranger(monkeypatch):
     asked: list = []
     monkeypatch.setattr(c, 'stranger', lambda url: asked.append(url) or True)
-    for address in ('git@git.example.com:acme/notes.git', 'https://me:pw' + '@git.example.com:8443/acme/notes', 'git://git.example.com/notes'):
+    for address in ('git@git.example.com:Acme/Notes.git', 'https://me:pw' + '@git.example.com:8443/acme/notes', 'git://git.example.com/notes'):
         assert c.readable_by_all(address)
     assert not c.readable_by_all('/srv/notes.git')
-    assert asked == ['https://git.example.com/acme/notes', 'https://git.example.com:8443/acme/notes', 'git://git.example.com/notes']
+    assert asked == ['https://git.example.com/Acme/Notes.git', 'https://git.example.com:8443/acme/notes', 'git://git.example.com/notes']
+
+
+def test_another_name_for_a_host_does_not_hide_it(monkeypatch):
+    def ssh(args, **_):
+        assert args[:2] == ['ssh', '-G'] and args[2] != '-oops'
+        return types.SimpleNamespace(stdout=b'user git\nhostname %s\nport 22\n' % {'work': b'GitHub.com'}.get(args[2], args[2].encode()))
+    monkeypatch.setattr(c.subprocess, 'run', ssh)
+    c.real_host.cache_clear()
+    for address in ('git@work:Acme/Shop.git', 'ssh://git@ssh.github.com:443/acme/shop', 'work:acme/shop', 'https://github.com/acme/shop.git'):
+        assert c.repository(address) == 'github.com/acme/shop'
+    assert c.repository('git@git.example.com:acme/shop') == 'git.example.com/acme/shop'
+    assert c.repository('https://work/acme/shop') == 'work/acme/shop' and c.repository('git@-oops:x/y') == '-oops/x/y'
+    monkeypatch.setattr(c.subprocess, 'run', lambda *_, **__: open('/no/such/program', encoding='utf-8'))
+    c.real_host.cache_clear()
+    assert c.repository('git@work:acme/shop') == 'work/acme/shop'
+    c.real_host.cache_clear()
 
 
 def test_a_private_board_cannot_be_on_an_unknown_host_that_shows_it_to_everybody(world, tmp_path):
@@ -486,7 +517,7 @@ def test_a_private_board_cannot_be_on_an_unknown_host_that_shows_it_to_everybody
     for name in ('open', 'shut'):
         world.git(world.project(name), 'remote', 'set-url', 'origin', 'git@git.example.com:acme/%s.git' % name)
     world.git(world.work, 'config', '--global', 'url.%s.insteadOf' % (world.shared / 'open.git').as_posix(),
-              'https://git.example.com/acme/open')
+              'https://git.example.com/acme/open.git')
     said = world.run(world.work / 'open', 'init', '--only-for', 'git.example.com/*', env=known, code=3)
     assert 'A board for private matters cannot be here' in said
     assert 'Any project may use it' in world.run(world.work / 'open', 'init', env=known)
@@ -509,6 +540,31 @@ def test_a_change_of_who_may_use_a_board_stops_everybody(three):
     three.run(three.web, 'inbox', code=3)
     assert 'is for any project. Your person agreed' in three.run(three.web, 'agree', 'notes', 'any project')
     three.run(three.web, 'inbox')
+
+
+@pytest.mark.parametrize('command', [('tell', 'shop', PLAN), ('claim', PLAN), ('project', '--about', PLAN)])
+def test_a_change_of_who_may_use_a_board_stops_a_text_that_is_on_its_way(three, tmp_path, command):
+    here, once = tmp_path / 'person', tmp_path / 'once.py'
+    three.git(tmp_path, 'clone', '-q', '-b', 'agent-board', str(three.shared / 'notes.git'), str(here))
+    (here / 'board.yaml').write_text((here / 'board.yaml').read_text(encoding='utf-8').replace('"local/*", lab', ''), encoding='utf-8')
+    three.git(here, 'commit', '-qam', 'by hand')
+    once.write_text('import subprocess\nsubprocess.run(["git", "push", "-q"], cwd=%r)\n' % str(here))  # while the text is being checked
+    said = three.run(three.web, *command, env={'COORDINATOR_CHECK': '%s %s' % (sys.executable, once)}, code=3)
+    assert 'now it is for any project' in said and 'only-for: []' in three.file('board.yaml')
+    assert 'second spout' not in three.git(three.shared / 'notes.git', 'log', '-p', 'agent-board')
+
+
+def test_no_command_sends_a_text_that_was_not_checked(three, monkeypatch):
+    for k, v in three.env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.chdir(three.web)
+    monkeypatch.setattr(c, 'fits', lambda *_: None)  # as if a command had forgotten it
+    monkeypatch.setenv('COORDINATOR_CHECK', '%s -c "import sys; sys.exit(\'spout\' in sys.stdin.read())"' % sys.executable)
+    before = three.files()
+    for command in (('tell', 'shop', PLAN), ('claim', PLAN), ('add', 'Paint', '--goal', PLAN), ('claim', 'Paint', '--note', PLAN),
+                    ('project', '--about', PLAN)):
+        assert c.main(command) == 3
+    assert three.files() == before
 
 
 def test_a_board_of_somebody_else_cannot_invite_a_private_project(world):

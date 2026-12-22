@@ -29,5 +29,5 @@ if 'TOMORROW' in os.environ:
     coordinator.now = lambda: today + coordinator.datetime.timedelta(days=1)
 coordinator.HOSTS['local'] = ('https://host.example.com/%s', coordinator.HOSTS['github.com'][1])  # where the tests keep repositories
 setattr(coordinator.urllib.request, 'urlopen', urlopen)
-coordinator.stranger = lambda known: known.rpartition('/')[2] in os.environ.get('STRANGERS', '').split()
+coordinator.stranger = lambda url: coordinator.folder_name(url) in os.environ.get('STRANGERS', '').split()
 sys.exit((guard_rails if sys.argv[1] == 'guard_rails' else coordinator).main(sys.argv[2:]))

@@ -45,6 +45,7 @@ import concurrent.futures
 import datetime
 import difflib
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -420,19 +421,22 @@ class Here:
         if r.returncode == 0:
             top, own, common = r.stdout.decode('utf-8', 'replace').splitlines()
             self.top, self.own, self.common = top, own, os.path.abspath(os.path.join(self.folder, common))
-            try:
-                with open(os.path.join(own, MEMORY), encoding='utf-8') as f:
-                    self.memory = loads(f.read())
-            except (OSError, ValueError):
-                pass
+            self.memory = self.recall()
+
+    def recall(self):
+        try:
+            with open(os.path.join(self.own, MEMORY), encoding='utf-8') as f:
+                return loads(f.read())
+        except (OSError, ValueError):
+            return {}
 
     def remember(self, must=False, **values):
         """Keep these for the next time, and say whether that worked.  Only the name must be kept: without it, an agent is new each time."""
         if self.own and any(self.memory.get(k) != v for k, v in values.items()):
-            self.memory.update(values)
+            self.memory = {**(self.recall() or self.memory), **values}  # another command may have noted something meanwhile
             path = os.path.join(self.own, MEMORY)
             try:
-                with open('%s.%d' % (path, os.getpid()), 'w', encoding='utf-8') as f:  # another command may run at the same time
+                with open('%s.%d' % (path, os.getpid()), 'w', encoding='utf-8') as f:
                     f.write(dumps(self.memory))
                 os.replace(f.name, path)
             except OSError as e:
@@ -483,8 +487,27 @@ def repository(address):
     """A name for a repository that is the same however it is reached: host/owner/name, or a fingerprint of its folder."""
     if is_path(address):
         return 'local/%s/%s' % (hashlib.sha256(address.encode()).hexdigest()[:12], folder_name(address))
-    m = re.match(r'(?:[\w+.-]+://)?(?:[^/@]*@)?([^/:]+)(?::\d+(?=/))?[:/]+(.*)$', address)
-    return re.sub(r'(\.git)?/*$', '', '%s/%s' % (m[1], m[2]) if m else address).lower()
+    return re.sub(r'(\.git)?/*$', '', on_host(address)).lower()
+
+
+def on_host(address):
+    """host/path of an address, as it is written there: some hosts tell capital letters from small ones."""
+    m = re.match(r'([\w+.-]+://)?(?:[^/@]*@)?([^/:]+)(?::\d+(?=/))?[:/]+(.*)$', address)
+    return '%s/%s' % (real_host(m[2]) if 'ssh' in (m[1] or 'ssh') else m[2], m[3]) if m else address
+
+
+@functools.lru_cache(None)
+def real_host(name):
+    """The host that a name stands for: somebody's settings of ssh can give it another one, such as `work` for github.com."""
+    host = name.lower()
+    if host not in HOSTS and re.match(r'\w[\w.-]*$', host):
+        try:
+            r = subprocess.run(['ssh', '-G', host], capture_output=True, timeout=10, stdin=subprocess.DEVNULL, check=False)
+            host = ''.join(re.findall(r'(?m)^hostname (\S+)', r.stdout.decode('utf-8', 'replace'))[:1]).lower() or host
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    other = re.sub(r'^(?:ssh|altssh|www)\.', '', host)  # where the large hosts also listen
+    return other if other in HOSTS else host
 
 
 def has_host(known):
@@ -619,7 +642,7 @@ def readable_by_all(address):
     known = repository(address)
     answer = public(known)
     return answer if answer is not None or not has_host(known) else stranger(
-        re.sub('//[^/@]*@', '//', address) if re.match('(https?|git)://', address) else 'https://' + known)
+        re.sub('//[^/@]*@', '//', address) if re.match('(https?|git)://', address) else 'https://' + on_host(address))
 
 
 def stranger(url):
@@ -766,9 +789,12 @@ def closed(board):
                       'not say who can. Tell your person.')
 
 
-def leaves(board, *texts):
-    """Stop what may be private before it is sent.  Afterwards is too late, because git keeps it."""
-    there = {t for e in [*board.messages.values(), *board.work.values()] for t in told(e)}
+def leaves(board, *texts, agreed=None):
+    """Stop what may be private before it is sent.  Afterwards is too late, because git keeps it.
+
+    With --publish a person agreed to the texts of the command.  `agreed` is False for another text, which they did not see.
+    """
+    there = {t for e in [*board.messages.values(), *board.work.values(), *board.projects.values()] for t in told(e)}
     texts = [t for t in dict.fromkeys(texts) if t and t not in there and t not in board.checked]
     if not texts:
         return
@@ -787,7 +813,7 @@ def leaves(board, *texts):
                           why, shown(board.place), STAYS, line(text)[:300]))
 
     closed(board)
-    if not board.publish:
+    if not (board.publish if agreed is None else agreed):
         if not board.only_for and not board.me.public:
             stop('your project is private, or not known to be public, and this board is not only for private projects', ' / '.join(texts))
         try:
@@ -813,6 +839,7 @@ class Board:
         self.address, self.branch = self.place = place
         self.folder, self.who, self.here = folder, who, here  # who: a function that says who I am on this board
         self.files, self.tip, self.checked, self.others = {}, None, set(), []  # others: the other boards that this checkout knows
+        self.trusted = None  # who may use and read it, as it was when this command began
         self.me = Me('', '')
         git('init', '-q', '--bare', folder)
 
@@ -950,10 +977,12 @@ class Board:
             self.fetch()
             if self.barred:
                 raise Failed(self.barred)
+            trust(self)  # that can have changed since this command began, or since the last try
             if self.me.given and not any(self.me.full in t for t in self.files.values()):
                 leaves(self, self.me.given.replace('/', ' '))  # a name that somebody chose can tell something too
             read = shown_to_me(self) - self.seen.get(self.me.project, set())
             edits = {**self.announce(), **(mark(self, []) if read else {}), **edit(self)}
+            leaves(self, *written(edits))  # whatever a command did: nothing goes out without the check
             if self.push(what, edits):
                 return
             time.sleep(random.uniform(0, 0.3))  # short and even: whoever waited longer must not wait longer still
@@ -961,24 +990,30 @@ class Board:
 
     def announce(self):
         """My project's file, if the board has none yet, or does not know yet that the project is public."""
-        there, number = self.projects.get(self.me.project), numbered(self.me.known)
+        there, mine, number = self.projects.get(self.me.project), self.me.entry(), numbered(self.me.known)
         out = {PROJECTS + number + '.md': None, 'seen/%s.yaml' % number: None} if (
             number in self.projects and self.me.public and self.me.project != number) else {}  # it had no name until now
-        new = {**self.me.entry(), **{k: v for k, v in (there or {}).items() if v}}
         if there is None:
             closed(self)
-            new['about'] = new['about'] if self.decent(new['about']) else ''
-        if there is None or any(new.get(k) and not there.get(k) for k in ('public', 'wiki')):
-            out[PROJECTS + self.me.project + '.md'] = project_file(self.me.project, new)
+        if there is None or any(mine.get(k) and not there.get(k) for k in ('public', 'wiki')):
+            out[PROJECTS + self.me.project + '.md'] = project_file(self.me.project, self.my_entry())
         return out
 
-    def decent(self, text):
-        """Whether the first line of my README can go on the board.  Nobody chose it for that, so it is left out if it cannot."""
-        try:
-            leaves(self, text)
-        except (Refused, Failed):
-            return False
-        return not sways(self, text) and refused(self, text) is None
+    def my_entry(self):
+        """What the board says about my project, and what it does not know yet.
+
+        The first line of my README is a part of that.  Nobody chose it for the board, so it is left out if it cannot go there.
+        """
+        there = {k: v for k, v in (self.projects.get(self.me.project) or {}).items() if v}
+        new = {**self.me.entry(), **there}
+        if not there.get('about'):
+            try:
+                leaves(self, new['about'], agreed=False)
+            except (Refused, Failed):
+                new['about'] = ''
+            if sways(self, new['about']) or refused(self, new['about']) is not None:
+                new['about'] = ''
+        return new
 
     def apply(self, edits):
         self.files = {p: t for p, t in {**self.files, **edits}.items() if t is not None}
@@ -1211,6 +1246,26 @@ def message_in(name, text):
     return m if m['to'] and h.get('id', name) == name and IDENT.fullmatch(name) and isinstance(m['about'], str) and m['about'] and all(
         ADDRESS.fullmatch(str(a)) for a in (m['from'], *m['to'])) and m['kind'] in ('question', 'notice', 'answer') and (
         h.get('state') or 'completed') in (*STATES, 'canceled') else None
+
+
+def entry_in(path, text):
+    """What the file of a message, a task or a project says, or None."""
+    for folder, read in ((MESSAGES, lambda name: message_in(name, text)), (TASKS, lambda name: work_in(path, text)),
+                         (PROJECTS, lambda name: project_in(text))):
+        if text is not None and path.startswith(folder) and path.endswith('.md'):
+            return read(path[len(folder):-3])
+    return None
+
+
+def written(edits):
+    """The texts in these files, as whoever reads the board finds them."""
+    out = []
+    for path, text in edits.items():
+        entry = entry_in(path, text)
+        if text is not None and path.endswith('.md') and (not entry or entry.get('state') == 'unreadable'):
+            raise Failed('Nothing was sent, because this tool could not read what it wrote itself. That is a fault in it: %s/issues' % GUIDE)
+        out += [t for t in told(entry) if t != WIKI] if entry else []
+    return out
 
 
 def tidy(board):
@@ -1777,9 +1832,11 @@ def with_work(board, a, step, pick=None):
         if name not in b.work and not a.board and any(o.broken for o in b.others):
             raise Refused('This board does not have it, and another one cannot be read now, so it is not known whether somebody holds it. '
                           'Try again later. %s' % next(o.broken for o in b.others if o.broken))
-        hours = float(getattr(a, 'hours', None) or b.limit('claim-hours'))
-        if not 0 < hours <= b.limit('longest-claim-hours'):
-            raise Failed('--hours must be above 0 and at most %g.' % b.limit('longest-claim-hours'))
+        hours, longest = getattr(a, 'hours', None), b.limit('longest-claim-hours')
+        if hours is None:
+            hours = min(b.limit('claim-hours'), longest)
+        elif not 0 < hours <= longest:
+            raise Failed('--hours must be above 0 and at most %g.' % longest)
         ident = 'task-' + name
         while name not in b.work and (ident in b.ids or TASKS + ident + '.md' in b.files):  # such as a title that is a number
             ident += '-of-that-name'
@@ -1795,7 +1852,9 @@ def with_work(board, a, step, pick=None):
         out = {was['path']: work_file(b, w, was if 'raw' in was else {})}
         if to:
             title = next((t for t in (was['subject'], was['id']) if not sways(b, t)), 'work with an odd title')
-            message[:] = [*compose(b.me, 'notice', to, ('%s: %s' % (about, title))[:200], note, **{link: name})]
+            title = ('%s: %s' % (about, title))[:200]
+            b.checked.add(title)  # the tool's own words, and a title that is there or was checked
+            message[:] = [*compose(b.me, 'notice', to, title, note, **{link: name})]
             out[MESSAGES + message[0] + '.md'] = message[1](b.me)
         return out
 
@@ -2008,7 +2067,7 @@ def project(board, a):
     def edit(b):
         fits(b, None, *given.values())
         return {PROJECTS + b.me.project + '.md': project_file(b.me.project, {
-            **(b.projects.get(b.me.project) or b.me.entry()), **given, **({'published': stamp(now())} if b.publish else {})})}
+            **b.my_entry(), **given, **({'published': stamp(now())} if b.publish else {})})}
 
     boards = [board] if a.board else board.all()
     for b in boards if given else ():
@@ -2040,7 +2099,7 @@ def trust(board):
     """Stop if somebody changed who may use or read this board, because that decides what may be written there."""
     if unmet(board):
         raise Refused(unmet(board))
-    old, new = as_dict(board.here.memory.get('used-by')).get(known_as(*board.place)), audience(board)
+    old, new = board.trusted or as_dict(board.here.memory.get('used-by')).get(known_as(*board.place)), audience(board)
     if old not in (None, new):
         raise Refused('The board at %s was for %s, and now it is for %s. That decides what may be written there, so stop here and tell '
                       'your person. What they can do: %s' % (shown(board.place), mild(board, old), mild(board, new), STAYS))
@@ -2063,7 +2122,8 @@ def unmet(board):
 
 def accept(board):
     """Remember who may use and read this board."""
-    entries = {**as_dict(board.here.memory.get('used-by')), known_as(*board.place): audience(board)}
+    board.trusted = audience(board)
+    entries = {**as_dict(board.here.memory.get('used-by')), known_as(*board.place): board.trusted}
     board.here.remember(**{'used-by': ['%s %s' % e for e in entries.items()]})
 
 

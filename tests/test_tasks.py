@@ -269,6 +269,14 @@ def test_a_new_title_leaves_the_work_where_it_was(three):
     assert 'NO LONGER' not in said
 
 
+def test_a_shorter_longest_claim_is_also_the_usual_one(three):
+    three.limits('longest-claim-hours: 4\n')
+    for hours in ('5', '0', 'nan'):
+        assert 'above 0 and at most 4' in three.run(three.shop, 'claim', 'Paint the door', '--hours', hours, code=1)
+    three.run(three.shop, 'claim', 'Paint the door')
+    three.run(three.shop, 'done', 'Paint the door')
+
+
 def test_what_a_named_agent_gave_back_is_not_offered_to_it_again(three):
     three.run(three.shop, 'add', 'Paint the door', '--goal', 'It is green')
     for name in ('kim', 'lee'):

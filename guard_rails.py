@@ -229,7 +229,7 @@ def outside(here, place, history, others, rules):
     for commit, author, at, before, after, _ in history:
         here_now: list = []
         for path in [p for p in after if before.get(p) != after[p]]:
-            entry, old = (entry_in(path, files.get(path)) for files in (after, before))
+            entry, old = (c.entry_in(path, files.get(path)) for files in (after, before))
             if entry and entry.get('state') != 'unreadable':
                 new = [t for t in words(entry) if t not in words(old)] if not agreed(entry, at) else []
             else:
@@ -262,15 +262,6 @@ def outside(here, place, history, others, rules):
         commit, author, at, path = texts[text]
         out.append(('no-leaks', commit, author, at, 'wrote %s: %s' % (path, why)))
     return out
-
-
-def entry_in(path, text):
-    """What the file of a message, a task or a project says, or None."""
-    for folder, read in ((c.MESSAGES, lambda name: c.message_in(name, text)), (c.TASKS, lambda name: c.work_in(path, text)),
-                         (c.PROJECTS, lambda name: c.project_in(text))):
-        if text is not None and path.startswith(folder) and path.endswith('.md'):
-            return read(path[len(folder):-3])
-    return None
 
 
 def steps(place, folder, last=None):

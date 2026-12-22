@@ -72,10 +72,11 @@ export COORDINATOR_CHECK="my-verifier check -"
 ## What no check can do
 
 - **Recognise a private fact in new words.** Only separate boards and a person's yes protect that. This is why a private project needs one for each text.
-- **Compare with what it cannot see**: a private repository that is not next to this one, files that git ignores, files above 5 MB, and messages that are no longer on the other board. A text of fewer than eight words is not compared with files, and one of fewer than five not with other boards: put such words into `private-terms.txt`. Languages without spaces between words are compared sentence by sentence, not word by word.
+- **Compare with what it cannot see**: a private repository that is not next to this one, other branches and older versions, files that git ignores, files above 5 MB, and messages that are no longer on the other board. A text of fewer than eight words is not compared with files, and one of fewer than five not with other boards: put such words into `private-terms.txt`. Languages without spaces between words are compared sentence by sentence, not word by word.
 - **Hide that a project takes part.** Its number is made from its address, so whoever guesses the address of a private repository can confirm the guess. If that matters, let it write under another name with `--as`.
 - **Check everything that was written by hand.** The overview in `README.md` is not compared, because the tool writes it anew at each change. Neither are the names of agents.
 - **Watch other ways out.** An agent could write the same text into a commit, an issue or a file. The tool only sees what goes through it.
+- **See that a repository has two homes.** It counts as public or private by its remote `origin`, or by the first one if there is none of that name.
 - **Know what was before.** A new checkout takes a board as it is when it first sees it, so it cannot tell that somebody changed who may use it. The check of the history can: it reports each change to `board.yaml`.
 - **Notice at once that a repository became private.** The git host is asked once a day.
 - **Take something back.** Removing a file from a board leaves it in git's history. Treat it as known, and change any key that was in it.

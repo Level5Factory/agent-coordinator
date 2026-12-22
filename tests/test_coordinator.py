@@ -6,6 +6,15 @@ import pytest
 import coordinator as c
 
 
+def test_two_commands_at_once_keep_what_the_other_noted(three, monkeypatch):
+    monkeypatch.setenv('HOME', three.env['HOME'])
+    one, two = c.Here(str(three.shop)), c.Here(str(three.shop))
+    one.remember(work='task-1')
+    two.remember(looked='today')
+    now = c.Here(str(three.shop)).memory
+    assert now['work'] == 'task-1' and now['looked'] == 'today' and now['agent']
+
+
 def me(world, here):
     return re.search(r'You are ([^\s,]*\w)', world.run(here, 'inbox'))[1]
 
