@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import sys
+import threading
 import urllib.error
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -15,9 +16,12 @@ import coordinator  # noqa: E402
 import guard_rails  # noqa: E402
 
 
+one_at_a_time = threading.Lock()  # the tool asks for several at once, and on Windows one note can then overwrite another
+
+
 def urlopen(ask, timeout):
     name = ask.full_url.rpartition('/')[2]
-    with open(os.environ['ASKED'], 'a', encoding='utf-8') as f:
+    with one_at_a_time, open(os.environ['ASKED'], 'a', encoding='utf-8') as f:
         f.write(ask.full_url + '\n')
     if name not in os.environ['PUBLIC'].split() + os.environ['PRIVATE'].split():
         raise urllib.error.HTTPError(ask.full_url, 403, 'not now', None, None)
