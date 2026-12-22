@@ -1,0 +1,14 @@
+# The build, types, tests, lint, secrets and security. A kind that finds none of its files passes, and counts from the first one.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: Level5Factory/agent-infrastructure-operations/.github/workflows/checks.yml@main
