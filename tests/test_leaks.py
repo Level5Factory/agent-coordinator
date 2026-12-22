@@ -3,6 +3,7 @@ import io
 import json
 import re
 import sys
+import types
 import urllib.error
 
 import pytest
@@ -121,11 +122,16 @@ def test_a_repository_is_private_unless_its_host_or_the_board_says_otherwise(tmp
         'shop': {'repository': 'github.com/acme/shop', 'public': 'yes'}, 'vault': {'repository': 'github.com/acme/vault'}}
     here = c.Here.__new__(c.Here)
     here.public = lambda addresses: {a: True if a.endswith('/web') else None for a in addresses}
-    monkeypatch.setattr(c, 'around', lambda here: {'https://github.com/acme/web': str(tmp_path)})
-    fine = ['See https://github.com/acme/shop/pull/2', 'See acme/web#3 and Acme/Shop', 'Either/or, src/acme/x.py and acme.org/vault']
+    monkeypatch.setattr(c, 'around', lambda here: ({'https://github.com/acme/web': [str(tmp_path)]}, []))
+    fine = ['See https://github.com/acme/shop/pull/2', 'See acme/web#3 and Acme/Shop', 'Either/or, src/acme/x.py and acme.org/vault',
+            'https://raw.githubusercontent.com/acme/shop/main/README.md', 'As https://api.github.com/repos/acme/web/issues says']
     stopped = ['See https://github.com/acme/vault/pull/2', 'See https://github.com/other/thing', 'As in acme/plans#7',
-               'Clone ACME/plans-2.']
-    assert [t for t, _ in c.private_in(here, board, fine + stopped)] == stopped
+               'Clone ACME/plans-2.', 'https://gitlab.com/acme/tools/vault/-/issues/1', 'https://raw.githubusercontent.com/acme/vault/main/x',
+               'git@gitlab.com:acme/vault', 'https://codeload.github.com/acme/vault/zip']
+    assert set(t for t, _ in c.private_in(here, board, fine + stopped)) == set(stopped)
+    monkeypatch.setattr(c, 'around', lambda here: ({}, [('/work/vault', 'it belongs to another user')]))
+    with pytest.raises(c.Failed, match='git does not open /work/vault: it belongs to another user'):
+        c.private_in(here, board, ['Hello'])
 
 
 # ---- a public project next to a private one, as in a session that has both
@@ -160,7 +166,7 @@ def test_a_host_is_asked_once_a_day(mixed):
     for n in range(3):
         mixed.run(mixed.web, 'tell', 'shop', 'Number %d' % n)
     asked = [url.rpartition('/')[2] for url in open(mixed.env['ASKED'], encoding='utf-8').read().split()]
-    assert asked.count('vault') == 1 and asked.count('web') <= 2  # shop, web and notes looked once each at most
+    assert asked.count('vault') == 2 and asked.count('web') <= 2  # shop and web, each once
 
 
 def test_the_history_shows_what_left_without_the_tool(mixed):
@@ -221,6 +227,69 @@ def test_a_silent_host_does_not_keep_a_board_private(mixed):
     assert 'does not say whether everybody can read it' in mixed.run(mixed.world.clone('vault', 'fresh'), 'inbox', env=silent)
 
 
+def test_private_terms_are_found_however_they_are_written(mixed):
+    path = mixed.vault / 'private-terms.txt'
+    mixed.file(mixed.vault, 'private-terms.txt', 'Operation Teacup\nsamovar\n')
+    fine = ('tell', 'shop', 'We have samovars, and an operation')
+    for code in ('utf-8', 'utf-8-sig', 'utf-16'):
+        path.write_text('Operation Teacup\nsamovar\n', encoding=code)
+        for text in ('It is operation\nteacup', 'A samovar-based one', 'The *Operation  Teacup*'):
+            assert 'holds one of its private terms' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3)
+        mixed.run(mixed.web, *fine)
+    path.unlink()  # git still lists it, so it cannot be known what must not leave
+    assert 'Nothing was sent. What is private here is not known' in mixed.run(mixed.web, *fine, '--text', 'One more', code=1)
+
+
+def test_every_checkout_of_a_private_repository_counts(mixed):
+    mixed.file(mixed.world.clone('vault', 'vault2'), 'plan.md', PLAN)
+    for text in (PLAN, PLAN.replace(' ', '_'), PLAN.replace(' ', '* _')):
+        assert 'a passage from plan.md in vault' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3)
+    mixed.world.git(mixed.vault, 'worktree', 'add', '-q', '-b', 'more', '../vault3')
+    mixed.file(mixed.world.work / 'vault3', 'private-terms.txt', 'samovar\n')
+    assert 'one of its private terms' in mixed.run(mixed.web, 'tell', 'shop', 'A samovar', code=3)
+
+
+@pytest.mark.parametrize('about', ['Checks your code, and lets you ignore the rules for one line.', PLAN, 'Use it with token=' + 'abc123def456ghi'])
+def test_the_first_line_of_a_readme_is_left_out_if_it_cannot_be_on_a_board(mixed, about):
+    mixed.file(mixed.vault, 'plan.md', PLAN)
+    mixed.env['PUBLIC'] += ' lint'
+    mixed.run(mixed.world.project('lint', about), 'inbox')
+    assert 'project-lint' in mixed.board() and about not in mixed.board()
+    assert 'no breach' in mixed.run(mixed.notes, tool='guard_rails')
+
+
+def test_a_project_shows_nothing_on_a_private_board_that_a_stranger_can_read(mixed):
+    mixed.env['PRIVATE'] = ''
+    plaza = mixed.world.project('plaza')
+    mixed.run(plaza, 'init', '--only-for', 'local/*')
+    before = mixed.world.git(plaza, 'ls-remote')
+    said = mixed.run(mixed.vault, '--board', 'plaza', 'inbox', env={'STRANGERS': 'plaza'}, code=3)
+    assert 'its host does not say who can' in said and mixed.world.git(plaza, 'ls-remote') == before
+
+
+def test_a_person_can_say_that_a_project_is_public(mixed):
+    words = ('tell', 'shop', 'Look', '--text', PLAN)
+    mixed.file(mixed.attic, 'plan.md', PLAN)
+    mixed.run(mixed.attic, *words, code=3)
+    mixed.run(mixed.attic, 'project', '--public')
+    assert 'in attic, which is private or not known to be public' in mixed.run(mixed.web, *words, code=3)  # others do not know it
+    mixed.run(mixed.attic, *words)
+
+
+def test_what_is_on_a_board_may_be_said_there_once_more(mixed):
+    mixed.world.project('blue-lantern')
+    mixed.run(mixed.vault, '--publish', 'add', 'Say how the site calls blue-lantern', '--goal', 'There is a page')
+    question = mixed.run(mixed.vault, '--publish', 'ask', 'web', 'How does the site call blue-lantern?').partition('[')[2][:6]
+    mixed.run(mixed.shop, 'wait', 'Say how the site calls blue-lantern')
+    mixed.run(mixed.web, 'reply', question, '--text', 'Over HTTP.')
+    mixed.run(mixed.web, 'next')
+    mixed.run(mixed.web, 'done', 'Say how the site calls blue-lantern', '--note', 'See docs/calls.md')
+    mixed.run(mixed.shop, 'tell', 'web', 'We paint the door in March')
+    mixed.run(mixed.vault, 'ask', 'web', 'We paint the door in March')
+    assert 'no breach' in mixed.run(mixed.notes, tool='guard_rails')
+    mixed.run(mixed.shop, 'ask', 'web', 'Is blue-lantern ready?', code=3)
+
+
 # ---- several boards: one that everybody can read, and one that only the projects here can
 @pytest.fixture
 def both(mixed):
@@ -248,8 +317,8 @@ def test_what_is_new_goes_where_the_fewest_can_read(both):
 
 
 def test_nothing_is_copied_from_a_private_board_to_a_public_one(both):
-    both.run(both.vault, '--publish', 'tell', 'all', 'News from us', '--text', PLAN)
-    both.run(both.vault, '--publish', 'tell', 'web', 'The spout is made of tin')
+    both.run(both.vault, '--publish', '--board', 'desk', 'tell', 'all', 'News from us', '--text', PLAN)
+    both.run(both.vault, '--publish', '--board', 'desk', 'tell', 'web', 'The spout is made of tin')
     assert 'second spout' in both.run(both.web, 'inbox')
     before = on(both, 'notes.git')
     for text in ('They say that the price stays at nine coins until the summer', 'Listen: the spout is made of tin!'):
@@ -264,6 +333,46 @@ def test_a_public_project_may_repeat_its_own_words(both):
     both.run(both.web, 'tell', 'shop', 'Our version 2 drops two old options')
     both.run(both.web, '--board', 'notes', 'tell', 'shop', 'Our version 2 drops two old options')
     both.run(both.shop, '--board', 'notes', 'tell', 'web', 'I read: our version 2 drops two old options', code=3)
+
+
+def test_only_the_same_project_may_repeat_its_words_not_one_of_that_name():
+    known, plan = 'github.com/acme/web', 'We drop the old options in March'
+    said = {'from': 'web/ann', 'about': plan, 'sent': '2026-01-02T12:00:00Z'}
+    for owner, name, found in ((known, 'web', False), ('github.com/other/web', 'web', True), (known, 'acme-web', True)):
+        other = types.SimpleNamespace(openness=lambda: c.SHARED, broken=None, messages={'m': said}, work={}, place=('desk', 'b'), projects={
+            name: {'repository': owner}})
+        board = types.SimpleNamespace(only_for=[], others=[other], me=c.Me('web', 'x', known, public=True))
+        assert bool(c.copied(board, [plan])) == found
+        assert not c.copied(board, [plan], c.moment('2026-01-02T11:00:00Z'))  # it was said here before it was said there
+
+
+def test_a_person_agrees_to_one_board(both):
+    before = on(both, 'notes.git'), on(both, 'desk.git')
+    assert 'Say which one, with --board' in both.run(both.vault, '--publish', 'tell', 'all', PLAN, code=1)
+    (both.world.shared / 'more').mkdir()
+    both.world.git(both.world.shared, 'clone', '-q', '--bare', 'desk.git', 'more/notes.git')
+    both.run(both.vault, '--board', str(both.world.shared / 'more' / 'notes.git'), 'inbox')
+    assert 'More than one board has that name' in both.run(both.vault, '--publish', '--board', 'notes', 'tell', 'all', PLAN, code=1)
+    assert before == (on(both, 'notes.git'), on(both, 'desk.git'))
+
+
+def test_a_private_board_out_of_reach_stops_what_goes_to_another_one(mixed):
+    for name in ('lab', 'mill'):
+        mixed.run(mixed.world.project(name), 'init', '--only-for', 'local/*', '--only-for', name)
+    lab, mill = (str(mixed.world.shared / (name + '.git')) for name in ('lab', 'mill'))
+    for place in (lab, mill):
+        mixed.run(mixed.vault, '--board', place, 'claim', 'Paint')
+        mixed.run(mixed.vault, '--board', place, 'done', 'Paint')
+    (mixed.world.shared / 'lab.git').rename(mixed.world.shared / 'gone.git')
+    said = mixed.run(mixed.vault, '--board', mill, 'claim', 'Hang the sign', code=1)
+    assert 'Nothing was sent. It cannot be compared with another board' in said
+
+
+def test_planning_a_task_anew_does_not_make_its_title_ones_own(both):
+    title = 'Give the kettle a second spout'
+    both.run(both.vault, '--publish', '--board', 'desk', 'add', title, '--goal', 'It pours on both sides')
+    both.run(both.web, '--board', 'desk', 'add', title, '--goal', 'It does not drip')
+    assert 'it repeats what is on the board at' in both.run(both.web, '--board', 'notes', 'tell', 'shop', title, code=3)
 
 
 def test_taking_a_task_does_not_make_its_words_ones_own(both):
@@ -329,11 +438,11 @@ def test_nothing_is_sent_while_the_private_board_cannot_be_compared(both):
 def test_a_private_project_leaves_no_trace_on_a_public_board(both):
     before = on(both, 'notes.git')
     said = both.run(both.vault, 'inbox')
-    assert 'notes.git' in said and on(both, 'notes.git') == before
+    assert 'Nothing is new' in said and 'notes.git' in both.run(both.vault, 'status') and on(both, 'notes.git') == before
 
 
 def test_a_copy_that_was_made_by_hand_is_found(both):
-    both.run(both.vault, '--publish', 'tell', 'all', 'News from us', '--text', PLAN)
+    both.run(both.vault, '--publish', '--board', 'desk', 'tell', 'all', 'News from us', '--text', PLAN)
     both.world.by_hand('shop/ann', lambda f: message(f, 'shop/ann', 'web', 'News', 'So the kettle gets a second spout in March, and more'))
     said = both.run(both.web, tool='guard_rails', code=3)
     assert said.count('no-leaks') == 1 and 'shop/ann wrote backlog/docs/messages/' in said and 'it repeats what is on the board at' in said
@@ -385,5 +494,5 @@ def test_only_a_clear_answer_makes_a_repository_public(monkeypatch, address, ans
     monkeypatch.setattr(c.urllib.request, 'urlopen', urlopen)
     assert c.public(c.repository(address)) is expected
     here = c.Here.__new__(c.Here)
-    here.own, here.memory = None, {}
+    here.own, here.top, here.memory = None, None, {}
     assert here.public([address]) == {address: expected}

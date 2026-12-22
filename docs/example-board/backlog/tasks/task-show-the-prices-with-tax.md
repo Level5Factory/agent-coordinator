@@ -3,11 +3,11 @@ type: task
 id: task-show-the-prices-with-tax
 title: "Show the prices with tax"
 status: "In Progress"
-assignee: [web/0aa389]
-reporter: web/0aa389
-until: "2026-12-22T22:51:52Z"
-waiting: [shop/20acde]
-updated_date: "2026-12-22T14:51:52Z"
+assignee: [web/ccc520]
+reporter: web/ccc520
+until: "2026-12-22T23:29:11Z"
+waiting: [shop/214d28]
+updated_date: "2026-12-22T15:29:11Z"
 ---
 
 ## Acceptance Criteria

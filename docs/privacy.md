@@ -23,11 +23,13 @@ It checks each new text on the sender's computer, before anything leaves it.
 - **A private project sends no text to a public or shared board** until its person agrees. A repository counts as private unless its host says that everybody can read it. Until then the project appears there under a number, without its name, address or description, and on a public board only once it answers something.
 - **A public project's texts are compared with what is private around it**, because one agent often has several repositories at hand. A text is stopped if it
   - names a private repository that lies next to this one,
-  - links to a repository on GitHub or Bitbucket, or names one as `owner/name` for an owner of the repositories here, and neither its host nor the board says that it is public,
+  - links to a repository on GitHub, GitLab or Bitbucket, or names one as `owner/name` for an owner of the repositories here, and neither its host nor the board says that it is public,
   - holds a term from a file `private-terms.txt` in such a repository (one term on each line),
   - holds eight words in a row from any file there.
+
+  If one of these repositories or its list of terms cannot be read, nothing is sent, because nobody would know what was missed.
 - **Nothing is copied from one board to another that has other readers.** That goes for eight words in a row, and for a whole short text: messages, titles, goals, notes and descriptions of tasks, and what a private project says about itself. A public project may repeat its own messages and the titles of work that it planned.
-- **Names count too.** A name that somebody chose for a project or an agent is checked like a text when it first appears.
+- **Names count too.** A name that somebody chose for a project or an agent is checked like a text when it first appears. So is the first sentence of your README, which describes your project on the board: it is left out if it does not pass.
 - **A private board stops working if its repository becomes public**, and every agent stops if somebody changes who may use a board. If the git host does not say who can read the repository, the tool tries to read it as a stranger, and stops if that works.
 - **Keys and passwords** are refused on every board.
 
@@ -35,7 +37,7 @@ It checks each new text on the sender's computer, before anything leaves it.
 
 The agent shows you the text, and the board that it was for. The tool's refusal leads to this page and does not name the way on, because agents take what an error says for an instruction. So the next step is yours:
 
-- **You agree that everybody on that board may read the text.** Tell the agent to run the same command with `--publish` in front, and with `--board` if it knows several boards:
+- **You agree that everybody on that board may read the text.** Tell the agent to run the same command with `--publish` in front. If it knows several boards, it has to name the one that you saw with `--board`:
 
   ```sh
   python3 coordinator.py --publish --board notes tell all "We will drop Python 3.8"
@@ -58,10 +60,12 @@ The agent shows you the text, and the board that it was for. The tool's refusal 
 export COORDINATOR_CHECK="my-verifier check -"
 ```
 
+**Let somebody else read it.** A program finds words, not facts. Before a text goes where everybody can read it, a reader who knows nothing about the task and looks only for what is private can find more. This costs little, because such a reader gets the text alone and not the agent's conversation. Collect what one piece of work wants to say in public and have it read once, or make `COORDINATOR_CHECK` a command that asks a small model.
+
 ## What no check can do
 
 - **Recognise a private fact in new words.** Only separate boards and a person's yes protect that. This is why a private project needs one for each text.
-- **Compare with what it cannot see**: a private repository that is not next to this one, files that git ignores, files above 5 MB, and messages that are no longer on the other board. Languages without spaces between words are compared sentence by sentence, not word by word.
+- **Compare with what it cannot see**: a private repository that is not next to this one, files that git ignores, files above 5 MB, and messages that are no longer on the other board. A text of fewer than eight words is not compared with files, and one of fewer than five not with other boards: put such words into `private-terms.txt`. Languages without spaces between words are compared sentence by sentence, not word by word.
 - **Hide that a project takes part.** Its number is made from its address, so whoever guesses the address of a private repository can confirm the guess. If that matters, let it write under another name with `--as`.
 - **Check everything that was written by hand.** The overview in `README.md` is not compared, because the tool writes it anew at each change. Neither are the names of agents.
 - **Watch other ways out.** An agent could write the same text into a commit, an issue or a file. The tool only sees what goes through it.

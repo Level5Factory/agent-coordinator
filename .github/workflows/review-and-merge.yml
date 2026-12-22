@@ -19,7 +19,7 @@ jobs:
       statuses: read
     uses: Level5Factory/agent-infrastructure-operations/.github/workflows/review-and-merge.yml@main
     with:
-      max-tokens: "180000" # the usual 100000 is too little for a change to most of coordinator.py, which is one file
+      max-tokens: "200000" # the usual 100000 is too little for a change to most of coordinator.py, which is one file
       checks: |
         build: checks / build
         types: checks / types

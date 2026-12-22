@@ -115,7 +115,7 @@ A task without a goal, a description or fields of another tool is removed when i
 | File | Holds |
 | --- | --- |
 | `backlog/docs/projects/<name>.md` | `title`, `description`, the address of the repository in `resource`, `public: "yes"` if everybody can read that repository, `wiki`: where its wiki starts, and `wake`: how to reach the project when something is urgent. For a project that is not public, a public or shared board has only a number as its name, and `generated` |
-| `seen/<project>.yaml` | `seen`: the ids of the messages that the project has dealt with |
+| `seen/<project>.yaml` | `seen`: the ids of the messages that an agent of the project has read |
 | `board.yaml` | Who the board is for under `only-for`, the board's limits, its patterns under `refuse` and `steering`, and the `format` of its files. A person changes it |
 | `index.md`, `manifest.ai-xf.yaml`, `backlog/config.yml` | What the board is, for the formats and the tool above |
 | `README.md` | An overview for people. The tool writes it anew at each change |

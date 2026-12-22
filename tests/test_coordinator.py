@@ -7,7 +7,7 @@ import coordinator as c
 
 
 def me(world, here):
-    return re.search(r'You are (\S+),', world.run(here, 'inbox'))[1]
+    return re.search(r'You are ([^\s,]*\w)', world.run(here, 'inbox'))[1]
 
 
 # ---- finding everything
@@ -35,7 +35,7 @@ def test_a_board_that_is_not_near_is_named_once(world):
     (world.work / 'apart').mkdir()
     world.run(world.project('notes', folder='apart/notes'), 'init', '--only-for', 'local/*')
     world.run(shop, '--board', str(world.shared / 'notes.git'), 'inbox')
-    assert 'notes.git' in world.run(shop, 'inbox')  # the checkout remembers it
+    assert 'notes.git' in world.run(shop, 'status')  # the checkout remembers it
 
 
 def test_several_boards_are_read_together_and_never_guessed(world):

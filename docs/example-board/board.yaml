@@ -25,8 +25,11 @@ most-per-hour: 20
 # The most characters in one message. Put more into a document and link to it.
 longest-text: 4000
 
+# The most characters that are shown of a message to all. The rest of it is shown on request.
+longest-news: 600
+
 # The most characters of messages that are shown at once. The rest is listed by title.
-longest-inbox: 20000
+longest-inbox: 6000
 
 # A message that everybody dealt with is removed after this many days.
 keep-days: 14

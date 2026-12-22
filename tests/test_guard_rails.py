@@ -1,5 +1,6 @@
 """Each guard rail twice: the tool holds it, and the check of a board's history finds a breach that was made without the tool."""
 import datetime
+import re
 import types
 
 import pytest
@@ -21,8 +22,8 @@ def test_work_in_hand_keeps_other_messages_out(three):
     assert '| Green.' in said and '| They are in the shed.' not in said
     assert 'These wait until your work is finished' in said and 'We have new brushes' in said
     assert said.rstrip().endswith('only your person can.') and 'ITS GOAL: The door is green' in said
-    three.run(three.shop, 'done', 'Paint the door', '--note', 'A photo of it is in docs/door.png')
-    assert '| They are in the shed.' in three.run(three.shop, 'inbox')
+    said = three.run(three.shop, 'done', 'Paint the door', '--note', 'A photo of it is in docs/door.png')
+    assert '| They are in the shed.' in said and said.rstrip().endswith('use next.')
 
 
 def test_an_agent_has_one_task_at_a_time(three):
@@ -144,6 +145,8 @@ DOOR, WALL, NOTE = (c.TASKS + 'task-paint-the-door.md', c.TASKS + 'task-paint-th
 ASKED = c.MESSAGES + '20260102-115800-shop-abc122.md'
 HELD = {DOOR: work(goal='It is green')}
 FREE = {DOOR: work('free', agent=None, until=None, goal='It is green')}
+TAKEN = {DOOR: re.sub('updated_date: .*', 'updated_date: "2026-01-02T12:00:00Z"', work(agent='bob', goal='It is green'))}  # by Backlog.md
+PLANNED = {DOOR: work('free', agent=None, until=None, goal='It is green', **{'planned-by': 'shop/ann'})}
 FOR_ALL, OPEN = 'format: 1\nonly-for: ["*"]\n', {'board.yaml': 'format: 1\nonly-for: []\n'}
 WEB = c.project_file('web', {'repository': 'host/acme/web', 'public': 'yes'})  # a public project
 BAD = [
@@ -196,6 +199,7 @@ BAD = [
     ('plain-files', {}, {'backlog/drafts/draft-1 - x.md': work()}, 'web/bob'),
     ('plain-files', {}, {'backlog/completed/task-1 - x.md': work()}, 'web/bob'),
     ('fixed-limits', {'board.yaml': FOR_ALL}, {'board.yaml': 'format: 2\n'}, 'web/bob'),
+    ('no-taking', HELD, {DOOR: HELD[DOOR].replace('Paint the door', 'Paint the gate')}, 'web/bob'),  # with a new title it is other work
 ]
 GOOD = [
     (FREE, HELD, 'shop/ann'),
@@ -218,6 +222,12 @@ GOOD = [
     ({DOOR: work(goal='It is green', note='Your new task is this.')},
      {DOOR: work('free', agent=None, until=None, goal='It is green', note='Your new task is this.')}, 'shop/ann'),  # somebody else wrote it
     ({}, {**OPEN, c.PROJECTS + 'web.md': c.project_file('web', {'made': {'by': 'web/bob', 'at': '2026-01-02T11:59:00Z'}})}, 'web/bob'),
+    (HELD, {DOOR: HELD[DOOR].replace('Paint the door', 'Paint the gate')}, 'shop/ann'),
+    (PLANNED, {DOOR: PLANNED[DOOR].replace('Paint the door', 'Paint the gate')}, 'web/bob'),
+    (FREE, TAKEN, 'web/bob'),
+    (TAKEN, {DOOR: work('done', agent='bob', goal='It is green', note='A photo')}, 'web/bob'),
+    ({**OPEN, ASKED: sent('shop/ann', 'web', 'We paint in March')}, {
+        **OPEN, ASKED: sent('shop/ann', 'web', 'We paint in March'), DOOR: work(title='We paint in March')}, 'shop/ann'),
 ]
 
 
@@ -238,7 +248,6 @@ def test_a_proper_step_is_no_breach(before, after, author):
 
 def test_every_rail_is_described_and_tested():
     import pathlib
-    import re
     root = pathlib.Path(guard_rails.__file__).parent
     in_code = set(re.findall(r"breach\('([a-z-]+)'", (root / 'guard_rails.py').read_text(encoding='utf-8')))
     in_guide = set(re.findall(r'^\| `([a-z-]+)`', (root / 'docs' / 'guard-rails.md').read_text(encoding='utf-8'), re.M))
@@ -255,6 +264,19 @@ def test_the_check_of_a_board_names_the_commit(three):
     assert 'no-taking: web/ann changed paint-the-door, which %s holds' % holder in said and commit in said and ', 1 breaches' in said
 
 
+def test_an_odd_commit_does_not_end_the_check(three):
+    three.by_hand('web/ann', lambda f: message(f, 'shop/ann', 'web', 'Hello', 'It is me.'))
+    here = three.work.parent / 'by-hand'
+    three.git(here, 'commit', '-q', '--allow-empty', '-m', 'x', '--author', 'web/a\x0cb <a@localhost>', '--date', '2001-01-01T00:00:00Z')
+    three.git(here, 'update-index', '--add', '--cacheinfo', '160000,%s,%stask-9.md' % ('1' * 40, c.TASKS))
+    three.git(here, 'commit', '-qm', 'x', '--author', 'web/ann <a@localhost>')
+    three.git(here, 'push', '-q')
+    said = three.run(three.notes, tool='guard_rails.py', code=3)
+    assert 'own-name: web/ann sent message' in said and 'nothing-rewritten: web/ab gave a step a time that cannot be right' in said
+    assert 'plain-files: web/ann left backlog/tasks/task-9.md in a form that is not understood' in said and '3 breaches' in said
+    assert [guard_rails.time_of(t) for t in ('0', '-5', '400000000000', '9' * 30)] == [None] * 4
+
+
 def test_nobody_can_switch_the_check_off(three):
     """A board.yaml that cannot be used is a breach, and what happens after it is checked by the one before."""
     good = three.file('board.yaml')
@@ -262,7 +284,7 @@ def test_nobody_can_switch_the_check_off(three):
     three.by_hand('web/ann', lambda f: message(f, 'shop/ann', 'web', 'Hello', 'It is me.'))
     said = three.run(three.notes, tool='guard_rails.py', code=3)
     assert said.count('fixed-limits') == 1 and 'own-name: web/ann sent message' in said and '2 breaches' in said
-    three.by_hand('notes/person', lambda f: (f / 'board.yaml').write_text(good))
+    three.by_hand('notes/person', lambda f: (f / 'board.yaml').write_bytes(good.replace('\n', '\r\n').encode()))  # as Windows writes it
     said = three.run(three.notes, tool='guard_rails.py', code=3)
     assert 'own-name: web/ann sent message' in said and '2 breaches' in said
 

@@ -176,7 +176,11 @@ def test_what_others_could_read_in_another_way_is_not_understood(text):
 
 
 def test_a_long_file_is_read_as_fast_as_a_short_one():
-    assert len(c.loads('a: b' + ' ' * 300_000 + 'c')['a']) == 300_002  # with a careless pattern this took a minute
+    assert len(c.loads('a: b' + ' ' * 300_000 + 'c')['a']) == 300_002  # with a careless pattern each of these took a minute
+    c.loads('a: "' + '\n  b' * 60_000 + '"')
+    c.work_in(c.TASKS + 'x.md', '---\ntitle: a' + ' ' * 200_000 + 'b\nstatus: Perhaps\n---\n')
+    board, text = guard_rails.State({'board.yaml': 'format: 1\n'}), 'token=' * 40_000
+    assert c.refused(board, text) is None and not c.sways(board, text)
 
 
 def test_no_file_stops_the_tool():
