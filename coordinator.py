@@ -181,12 +181,14 @@ def line(text):
 
 LOCAL = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_OBJECT_DIRECTORY',
          'GIT_ALTERNATE_OBJECT_DIRECTORIES')  # what a hook of git gets, which is about another repository than the board's
+# A fetch may start git's upkeep, which newer versions leave running.  It would write into a folder that is being removed.
+NO_UPKEEP = ('-c', 'maintenance.auto=false', '-c', 'gc.auto=0')
 
 
 def git(*args, folder=None, stdin=None, check=True, env=None, seconds=None):
     around = {k: v for k, v in os.environ.items() if k not in LOCAL}
     try:
-        r = subprocess.run(['git', *args], cwd=folder, input=stdin, capture_output=True, timeout=seconds,
+        r = subprocess.run(['git', *NO_UPKEEP, *args], cwd=folder, input=stdin, capture_output=True, timeout=seconds,
                            env={**around, 'GIT_TERMINAL_PROMPT': '0', 'LC_ALL': 'C', **(env or {})})
     except FileNotFoundError:
         raise Failed('git is not installed, or not on the path.')

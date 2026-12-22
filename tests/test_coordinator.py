@@ -373,3 +373,11 @@ def test_a_board_that_cannot_be_reached_is_an_error_and_not_an_empty_inbox(three
     (three.shared / 'notes.git').rename(three.shared / 'gone.git')
     assert 'cannot be read' in three.run(three.shop, 'inbox', code=1)
     assert 'Nothing is new' not in three.run(three.shop, 'inbox', code=1)
+
+
+def test_git_does_nothing_in_the_background(three, tmp_path):
+    for tool, args in (('coordinator.py', ['inbox']), ('guard_rails.py', [])):
+        trace = tmp_path / tool
+        three.run(three.shop, *args, tool=tool, env={'GIT_TRACE': str(trace)})
+        said = trace.read_text(encoding='utf-8', errors='replace')
+        assert ' fetch ' in said and not re.search(r'\b(maintenance run|gc --auto)\b', said)
