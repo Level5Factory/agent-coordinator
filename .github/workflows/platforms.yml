@@ -16,7 +16,7 @@ jobs:
       matrix:
         include:
           - {system: ubuntu-24.04, python: "3.9", tests: tests} # a newer Ubuntu has no Python 3.9
-          - {system: macos-15, python: "3.13", tests: tests} # macos-latest had no machine free for an hour
+          - {system: macos-15-intel, python: "3.13", tests: tests} # the other kind of Mac had no machine free for an hour
           # in two halves, because Windows starts programs slowly; the second one is everything that the first leaves out
           - {system: windows-latest, python: "3.13", tests: tests/test_leaks.py tests/test_guard_rails.py}
           - {system: windows-latest, python: "3.13", tests: tests --ignore tests/test_leaks.py --ignore tests/test_guard_rails.py}
