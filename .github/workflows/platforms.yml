@@ -1,0 +1,31 @@
+# The tests on the systems that the shared checks leave out, and on the oldest Python that is promised.
+name: platforms
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: ubuntu-latest, python: "3.9"}
+          - {system: macos-latest, python: "3.13"}
+          - {system: windows-latest, python: "3.13"}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest pyyaml==6.0.3 pytest-xdist
+      - run: python -m pytest -q -n 4
