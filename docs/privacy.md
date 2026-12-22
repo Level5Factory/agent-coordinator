@@ -20,11 +20,11 @@ Projects that must not know each other's private matters need separate private b
 
 It checks each new text on the sender's computer, before anything leaves it.
 
-- **A private project sends no text to a public or shared board** until its person agrees. A repository counts as private unless its host says that everybody can read it. Until then the project appears there under a number, without its name, address or description, and on a public board only once it answers something.
-- **A public project's texts are compared with what is private around it**, because one agent often has several repositories at hand. A text is stopped if it
+- **A private project sends no text to a public or shared board** until its person agrees. A repository counts as private unless its host says that everybody can read it. Until then the project appears there under a number, without its name, address or description, and on a public board, or while the git host does not say who can read it, only once it answers something.
+- **What a project may send is compared with what is private around it**, because one agent often has several repositories at hand. On a private board, that goes for the repositories that it is not for: the matters of the others may be written there. A text is stopped if it
   - names a private repository that lies next to this one. If that name is a plain word of up to nine letters, such as `docs`, it is taken for the usual word once the files that your project has pushed use it too,
   - links to a repository on GitHub, GitLab or Bitbucket, or names one as `owner/name` for an owner of the repositories here, and neither its host nor the board says that it is public,
-  - holds a term from a file `private-terms.txt` at the top of one of these repositories or of your own. In a public one, let git ignore that file. Each line is one term: `Blue Heron` is also found as `blue-heron` and `BlueHeron`, but not inside a longer word. A line that begins with `re:` is a regular expression,
+  - holds a term from a file `private-terms.txt` at the top of one of these repositories or of your own. In a public one, let git ignore that file. Each line is one term: `Blue Heron` is also found as `blue-heron` and `BlueHeron`, but not inside a longer word. A line that begins with `re:` is a regular expression, and one that begins with `#` is a comment. A check of commits can use the same file, so lines that begin with `zone:`, `author:` or `private:` are for that and protect nothing here,
   - holds eight words in a row from any file there.
 
   If one of these repositories, a file in it or its list of terms cannot be read, nothing is sent, because nobody would know what was missed.
@@ -72,7 +72,7 @@ export COORDINATOR_CHECK="my-verifier check -"
 ## What no check can do
 
 - **Recognise a private fact in new words.** Only separate boards and a person's yes protect that. This is why a private project needs one for each text.
-- **Tell a private name from a usual word.** Is a private repository called `falcon`, and do the files of your public project use that word for something else? Then a text with it passes. Put the name into `private-terms.txt`, and it is always stopped. The check of the history looks for such short names only in what the project wrote where you run it.
+- **Tell a private name from a usual word.** Is a private repository called `falcon`, and do the files of your public project use that word for something else? Then a text with it passes. Put the name into the `private-terms.txt` of that repository, and it is stopped on every board, but for the private ones that are for that repository. The check of the history looks for such short names only in what the project wrote where you run it.
 - **Compare with what it cannot see**: a private repository that is not next to this one, other branches and older versions, files that git ignores, files above 5 MB or that are not plain text, such as a PDF, and messages that are no longer on the other board. A text of fewer than eight words is not compared with files, and one of fewer than five not with other boards: put such words into `private-terms.txt`. Languages without spaces between words are compared sentence by sentence, not word by word.
 - **Hide that a project takes part.** Its number is made from its address, so whoever guesses the address of a private repository can confirm the guess. If that matters, let it write under another name with `--as`.
 - **Check everything that was written by hand.** The overview in `README.md` is not compared, because the tool writes it anew at each change. Neither are the names of agents.

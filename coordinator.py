@@ -680,6 +680,7 @@ def private_in(here, board, texts, own=None):
 
     A repository that is not known to be public counts as private: its host says so, or the board does.  Its name can also be a usual word,
     such as `docs`.  Only this project's files tell which it is, so that goes for the texts that this project wrote: `own`, or all.
+    On a private board, what is private in the repositories that it is for may be written, and only the others count.
     """
     runs: dict = {}
     for t in texts:
@@ -690,12 +691,14 @@ def private_in(here, board, texts, own=None):
         t: '\n'.join((bare(u), ' '.join(bare(u).split()))) for t in texts for u in [unicodedata.normalize('NFC', t)]}
     if shut:
         raise Failed('What is private here is not known, because git does not open %s: %s' % shut[0])
+    near = {a: folders for a, folders in near.items() if not meant_for(board, repository(a))}
     listed = {p.get('repository') for p in board.projects.values() if p.get('public') == 'yes'}
     owners = {tuple(known.split('/')[:2]) for known in [*map(repository, near), *filter(None, listed)] if known.partition('/')[0] in HOSTS}
     links = {t: ['https://' + m.replace(':', '/') for m in LINK.findall(ELSEWHERE.sub('github.com/', t))] + [
         # or just owner/name, for an owner that is near
         'https://%s/%s/%s' % (host, owner, name) for host, owner in owners
         for name in re.findall(r'(?<![\w/.-])%s/([\w.-]*\w)' % re.escape(owner), t, re.I)] for t in texts}
+    links = {t: [x for x in found if not meant_for(board, repository(x))] for t, found in links.items()}
     answers = here.public([*near, *(x for found in links.values() for x in found)])
     hits = [(t, 'it names %s, which is private or not known to be public' % repository(x)) for t in texts for x in links[t]
             if not answers[x] and (answers[x] is False or repository(x) not in listed)]
@@ -730,13 +733,18 @@ def private_in(here, board, texts, own=None):
     return hits
 
 
+def meant_for(board, known):
+    """Whether a private board is for this repository too, so that its private matters may be written there."""
+    return bool(board.only_for) and (within(board.only_for, known) or known == board.me.known)
+
+
 def spoken(name, text):
     """Whether a text holds a name, and not only as a part of a longer one."""
     return re.search(r'(?<![\w-])%s(?![\w-])' % re.escape(name), text, re.I)
 
 
 def usual(here, word):
-    """Whether what this project has shared already uses a word, on one of its five newest branches.  Only asked for a project that is public."""
+    """Whether what this project has shared already uses a word, on one of its five newest branches."""
     refs = git('for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/remotes/%s/' % here.remote(), folder=here.top)
     last = [r for r in refs.stdout.decode('utf-8', 'replace').split() if not r.endswith('/' + BRANCH)][:5]
     return bool(last) and git('grep', '-qiIE', '(^|[^[:alnum:]_-])%s([^[:alnum:]_-]|$)' % word, *last, folder=here.top, check=False,
@@ -789,7 +797,7 @@ def tokens(text):
 def copied(board, texts, at=None):
     """[(text, why)] for each text that repeats what is on another board, if this one has other readers than that one.
 
-    With `at`, what was sent there after that time does not count.
+    With `at`, what came there after that time does not count.
     """
     out = []
     for other in board.others:
@@ -801,10 +809,10 @@ def copied(board, texts, at=None):
         # Somebody else may have written the rest of a task.  It can have another name there.
         mine = next((n for n, p in other.projects.items() if board.me.public and board.me.known and p.get(
             'repository') == board.me.known), None)
-        there = [t for m in other.messages.values() if project_of(m['from']) != mine and (
-            at is None or moment(m['sent']) <= at) for t in told(m)] + [
+        there = [t for m in other.messages.values() if project_of(m['from']) != mine for t in told(m)] + [
             t for w in other.work.values() for t in told(w) if t != w['subject'] or project_of(w.get('planned-by') or '') != mine] + [
             t for name, p in other.projects.items() if name != mine and p.get('public') != 'yes' for t in told(p)]
+        there = [t for t in there if at is None or other.first.get(t, at) <= at]
         for t in texts:
             new = ' %s ' % ' '.join(tokens(t))
             for old in there:
@@ -863,7 +871,7 @@ def leaves(board, *texts, agreed=None):
         if not board.only_for and not board.me.public:
             stop('your project is private, or not known to be public, and this board is not only for private projects', ' / '.join(texts))
         try:
-            hits = copied(board, texts) + ([] if board.only_for else private_in(board.here, board, texts))
+            hits = copied(board, texts) + private_in(board.here, board, texts)
         except Failed as e:
             raise Failed('Nothing was sent. %s' % e)
         if hits:
@@ -882,6 +890,7 @@ class Board:
     publish = False         # whether a person agreed that the text may leave the project
     barred = broken = None     # why it is not for me, or cannot be read
     only_for: list = []
+    first: dict = {}       # when each text was first there, if somebody read the history
 
     def __init__(self, place, folder, who, here):
         self.address, self.branch = self.place = place
@@ -899,11 +908,14 @@ class Board:
         return ', '.join(self.only_for) or ANY if not self.broken else apart(as_dict(self.here.memory.get('used-by')).get(
             known_as(*self.place), ''))[0]
 
+    def unsure(self):
+        """Whether somebody else could reach it, and its host does not say who can read it."""
+        return has_host(repository(self.address)) and self.here.public([self.address])[self.address] is None
+
     def readers(self):
         """What to say about who can read it."""
         return ' Everybody can read it.' if self.openness() == PUBLIC else (
-            ' Its host does not say whether everybody can read it.' if has_host(repository(self.address)) and self.here.public(
-                [self.address])[self.address] is None else '')
+            ' Its host does not say whether everybody can read it.' if self.unsure() else '')
 
     def all(self):
         """All boards that I may use, first the one that the fewest can read."""
@@ -1544,8 +1556,8 @@ def overview(board):
 def inbox(board, a):
     boards, joined = board.all(), []
     for b in boards:
-        # Where everybody can read, a private project does not even show that it is there, until it says something.
-        if b.announce() and (b.me.public or b.openness() != PUBLIC):
+        # Where everybody can read, or may be able to, a private project does not even show that it is there, until it says something.
+        if b.announce() and (b.me.public or b.only_for or b.openness() != PUBLIC and not b.unsure()):
             b.change('join', lambda b: {})
             joined.append(b)
     new, broken = news(board), [b.broken for b in [board, *board.others] if b.broken]
@@ -2038,7 +2050,7 @@ def add(board, a):
                 raise Failed('It would wait for itself.')
             ahead += b.work[name]['after'] if name in b.work and name not in met else []
             met.add(name)
-        return {**was, 'state': 'free', 'agent': '', 'until': '', 'goal': goals(a), 'planned-by': was['planned-by'] or b.me.full,
+        return {**was, 'state': 'free', 'agent': '', 'until': '', 'goal': goals(a), 'planned-by': was['planned-by'],
                 'note': note or was.get('note'), 'after': after},
 
     print('Planned: %s' % mild(board, with_work(board, a, step)['subject']))

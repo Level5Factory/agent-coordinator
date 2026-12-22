@@ -222,6 +222,16 @@ def usable(files):
         return False
 
 
+def first_there(history):
+    """{text: when it was first on the board}"""
+    out: dict = {}
+    for _, _, at, before, after, _ in history:
+        for path in [p for p in after if before.get(p) != after[p]]:
+            for t in c.told(c.entry_in(path, after[path]) or {}):
+                out.setdefault(t, at)
+    return out
+
+
 def outside(here, place, history, others, rules):
     """What the files alone cannot show: [(rail, commit, author, at, what happened)].
 
@@ -249,28 +259,28 @@ def outside(here, place, history, others, rules):
     commit, author, at, _, after, _ = history[-1]
     board = State({**after, 'board.yaml': rules})
     board.address = place[0]
-    if board.only_for:
-        if here.public([place[0]])[place[0]] or c.readable_by_all(place[0]):
-            out.append(('right-board', commit, author, at, 'left a board for private matters where everybody can read it'))
-        return out
+    if board.only_for and (here.public([place[0]])[place[0]] or c.readable_by_all(place[0])):
+        out.append(('right-board', commit, author, at, 'left a board for private matters where everybody can read it'))
     declared = {n: p['repository'] for n, p in board.projects.items() if p.get('public') == 'yes' and isinstance(p.get('repository'), str)}
     answers = here.public(['https://' + r for r in declared.values()])
     out += [('no-leaks', commit, author, at, 'left %s on the board as public, but its host says that it is not' % n)
-            for n, r in declared.items() if answers['https://' + r] is False]
+            for n, r in declared.items() if answers['https://' + r] is False and not board.only_for]
     board.others, hits = others, []
     for text, (_, author, at, _) in texts.items():
         name = c.project_of(author)
         board.me = c.Me(name, '', declared.get(name, ''), public=name in declared)
         hits += c.copied(board, [text], at)
-    mine = c.repository(here.address()) if here.top and here.public([here.address()])[here.address()] else None
-    own = {t for t, (_, author, _, _) in texts.items() if mine and declared.get(c.project_of(author)) == mine}
+    mine = c.repository(here.address()) if here.top else ''
+    ours = {n for n, p in board.projects.items() if mine and p.get('repository') == mine and (n in declared or board.only_for)}
+    own = {t for t, (_, author, _, _) in texts.items() if c.project_of(author) in ours}
+    board.me = c.Me('', '', mine if c.within(board.only_for, *ours) else '')  # a private board can be for a project by its name
     for text, why in hits + c.private_in(here, board, list(texts), own):
         commit, author, at, path = texts[text]
         out.append(('no-leaks', commit, author, at, 'wrote %s: %s' % (path, why)))
     return out
 
 
-def steps(place, folder, last=None):
+def steps(place, folder):
     """Each commit of the board: (commit, author, when, files before, files after, what is wrong with the commit itself)."""
     def git(*args, **more):
         return c.git(*args, folder=folder, **more).stdout
@@ -283,7 +293,7 @@ def steps(place, folder, last=None):
     files = {}
     rows = git('log', '--first-parent', '--reverse', '--format=%H%x09%P%x09%at%x09%an', 'board').decode('utf-8', 'replace')
     rows, at = rows.strip('\n').split('\n'), None
-    for n, row in enumerate(rows):
+    for row in rows:
         commit, parents, when, author = row.split('\t', 3)
         at, before = time_of(when), at
         fields = git('diff-tree', '-r', '-z', '--no-renames', parents.split()[0] if parents else EMPTY, commit).split(b'\0')
@@ -295,10 +305,9 @@ def steps(place, folder, last=None):
                 after.pop(name, None)
             else:  # a link to another repository has no text
                 after[name] = git('cat-file', 'blob', sha).decode('utf-8', 'replace') if meta.split()[1] != b'160000' else ''
-        if last is None or n >= len(rows) - last:
-            yield commit, author, at or before or EARLY, files, after, [
-                *(['joined two histories'] if ' ' in parents else []),
-                *(['gave a step a time that cannot be right'] if not at or before and at < before - LATE or at > c.now() + LATE else [])]
+        yield commit, author, at or before or EARLY, files, after, [
+            *(['joined two histories'] if ' ' in parents else []),
+            *(['gave a step a time that cannot be right'] if not at or before and at < before - LATE or at > c.now() + LATE else [])]
         files, at = after, max(filter(None, (at if at and at <= c.now() + LATE else None, before)), default=None)
 
 
@@ -322,10 +331,14 @@ def main(argv=None):
             boards = [c.Board(p, os.path.join(folder, str(n)), lambda board: c.Me('nobody', 'nobody'), here) for n, p in enumerate(known)]
             for b in boards:
                 b.look()
-            for n, place in enumerate(known):
+            whole = {b.place: list(steps(b.place, b.folder + '-steps')) for b in boards if not b.broken}
+            for b in boards:
+                b.first = first_there(whole.get(b.place, []))
+            for place in known:
                 if chosen not in (None, place):
                     continue
-                history, found, rules, older = list(steps(place, os.path.join(folder, 'steps-%d' % n), a.last)), [], None, 0
+                history, found, rules, older = whole.get(place) or list(steps(place, os.path.join(folder, 'steps'))), [], None, 0
+                history = history[-a.last if a.last else 0:]
                 for commit, author, at, before, after, odd in history:
                     # While board.yaml cannot be used, the steps are checked by the one before.  Who broke it is told once.
                     was = {**before, 'board.yaml': rules} if rules and not usable(before) else before

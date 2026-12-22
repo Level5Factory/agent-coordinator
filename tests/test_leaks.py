@@ -97,7 +97,7 @@ def test_a_person_says_once_that_a_project_is_public(mixed):
 
 
 def test_a_project_gets_its_name_once_it_is_known_to_be_public(both):
-    unknown = {'PUBLIC': 'notes', 'PRIVATE': ''}
+    unknown = {'PUBLIC': 'notes', 'PRIVATE': 'desk'}
     late, second = both.world.project('late'), both.world.clone('late', 'late-2')
     assert 'You are project-' in both.run(late, '--board', str(both.world.shared / 'desk.git'), 'inbox', env=unknown)
     known = {'PUBLIC': 'notes late', 'PRIVATE': 'desk'}
@@ -362,7 +362,8 @@ def test_a_silent_host_does_not_keep_a_board_private(mixed):
     mixed.run(mixed.vault, '--board', place, 'claim', 'Paint', env=silent)
     said = mixed.run(mixed.vault, '--board', place, 'done', 'Paint', '--note', PLAN, env={**silent, 'STRANGERS': 'vault'}, code=3)
     assert 'its host does not say who can' in said
-    assert 'does not say whether everybody can read it' in mixed.run(mixed.world.clone('vault', 'fresh'), 'inbox', env=silent)
+    assert 'does not say whether everybody can read it' in mixed.run(
+        mixed.world.clone('vault', 'fresh'), '--board', place, 'claim', 'Sand', env=silent)
 
 
 def test_private_terms_are_found_however_they_are_written(mixed):
@@ -505,7 +506,7 @@ def test_only_the_same_project_may_repeat_its_words_not_one_of_that_name():
     said = {'from': 'web/ann', 'about': plan, 'sent': '2026-01-02T12:00:00Z'}
     for owner, name, found in ((known, 'web', False), ('github.com/other/web', 'web', True), (known, 'acme-web', True)):
         other = types.SimpleNamespace(openness=lambda: c.SHARED, broken=None, messages={'m': said}, work={}, place=('desk', 'b'), projects={
-            name: {'repository': owner}})
+            name: {'repository': owner}}, first={plan: c.moment('2026-01-02T12:00:00Z')})
         board = types.SimpleNamespace(only_for=[], others=[other], me=c.Me('web', 'x', known, public=True))
         assert bool(c.copied(board, [plan])) == found
         assert not c.copied(board, [plan], c.moment('2026-01-02T11:00:00Z'))  # it was said here before it was said there
@@ -531,6 +532,81 @@ def test_a_private_board_out_of_reach_stops_what_goes_to_another_one(mixed):
     (mixed.world.shared / 'lab.git').rename(mixed.world.shared / 'gone.git')
     said = mixed.run(mixed.vault, '--board', mill, 'claim', 'Hang the sign', code=1)
     assert 'Nothing was sent. It cannot be compared with another board' in said
+
+
+@pytest.fixture
+def private(mixed):
+    """Two private boards: attic may use both, and nobody else both of them.  The repository vault has nothing to do with either."""
+    mixed.env['PRIVATE'] += ' lab mill'
+    for name in ('lab', 'mill'):
+        mixed.run(mixed.world.project(name), 'init', '--only-for', 'local/*/' + name, '--only-for', 'local/*/attic')
+        mixed.run(mixed.attic, '--board', str(mixed.world.shared / (name + '.git')), 'inbox')
+    return mixed
+
+
+def by_hand(world, board, author, change):
+    """A step on another board than notes without the tool, a minute from now."""
+    here = world.work.parent / ('by-hand-on-' + board)  # not next to the projects
+    world.git(world.work, 'clone', '-q', '-b', 'agent-board', str(world.shared / (board + '.git')), str(here))
+    change(here)
+    world.git(here, 'add', '-A')
+    world.git(here, 'commit', '-qm', 'by hand', '--author', author + ' <agent@localhost>', '--date', c.stamp(
+        c.now() + c.datetime.timedelta(minutes=1)))
+    world.git(here, 'push', '-q')
+
+
+def test_nothing_goes_from_one_private_board_to_another_that_is_for_others(private):
+    private.run(private.attic, '--board', 'lab', 'tell', 'lab', 'News', '--text', PLAN)
+    private.run(private.attic, '--board', 'lab', 'add', 'Give the kettle a second spout', '--goal', 'It pours')
+    for text in (PLAN, 'Give the kettle a second spout'):
+        said = private.run(private.attic, '--board', 'mill', 'tell', 'mill', 'News', '--text', text, code=3)
+        assert 'it repeats what is on the board at' in said and 'lab.git' in said
+    by_hand(private.world, 'mill', 'attic/ann', lambda f: message(f, 'attic/ann', 'mill', 'News', PLAN))
+    by_hand_on_mill = private.run(private.attic, '--board', 'mill', tool='guard_rails', code=3)
+    assert 'no-leaks: attic/ann wrote' in by_hand_on_mill and 'it repeats what is on the board at' in by_hand_on_mill
+    assert '1 breaches' in by_hand_on_mill
+    assert 'no breach' in private.run(private.attic, '--board', 'lab', tool='guard_rails')  # it was said there first
+
+
+def test_a_private_board_gets_nothing_from_repositories_that_it_is_not_for(private):
+    private.file(private.vault, 'plan.md', PLAN)
+    private.file(private.vault, c.TERMS, 'Blue Heron')
+    private.file(private.world.work / 'lab', 'plan.md', 'The lab moves to the second floor in April, next to the stairs.')
+    private.file(private.world.work / 'lab', c.TERMS, 'Red Heron')
+    lab = ('--board', 'lab', 'tell', 'lab')
+    private.run(private.attic, *lab, 'Red Heron', '--text', 'The lab moves to the second floor in April, next to the stairs.')
+    for text, why in ((PLAN, 'a passage from plan.md in vault'), ('Blue Heron is out', 'one of the private terms of vault'), (
+            'Ask the vault', 'it names vault'), ('See https://github.com/acme/vault', 'it names github.com/acme/vault')):
+        assert why in private.run(private.attic, *lab, 'News', '--text', text, code=3)
+    by_hand(private.world, 'lab', 'attic/ann', lambda f: message(f, 'attic/ann', 'lab', 'News', PLAN + ' Blue Heron is out.'))
+    said = private.run(private.attic, '--board', 'lab', tool='guard_rails', code=3)
+    assert 'a passage from plan.md in vault' in said and 'one of the private terms of vault' in said and '2 breaches' in said
+    private.file(private.vault, c.TERMS, 're:(')
+    assert 'What is private here is not known' in private.run(private.attic, *lab, 'Hello', code=1)
+
+
+def test_a_project_let_in_by_its_name_may_write_its_own_matters(private):
+    private.file(private.vault, 'plan.md', PLAN)
+    place = ('--board', str(private.world.shared / 'pit.git'))
+    private.run(private.world.project('pit'), 'init', '--only-for', 'local/*/pit', '--only-for', 'cellar')
+    private.run(private.vault, *place, '--as', 'cellar/ann', 'tell', 'pit', 'News', '--text', PLAN)
+    assert 'no breach' in private.run(private.vault, *place, tool='guard_rails')
+    assert 'a passage from plan.md in vault' in private.run(private.world.work / 'pit', *place, tool='guard_rails', code=3)
+
+
+def test_a_private_project_does_not_join_a_board_that_everybody_may_be_able_to_read(mixed):
+    late = mixed.world.project('late')
+    before = mixed.board()
+    said = mixed.run(late, 'inbox', env=SILENT)
+    assert 'Nothing is new' in said and 'is new there' not in said and mixed.board() == before
+
+
+def test_planning_a_task_of_somebody_unknown_does_not_make_its_title_ones_own(both):
+    title = 'Give the kettle a second spout'
+    by_hand(both.world, 'desk', 'kim', lambda f: ((f / c.TASKS).mkdir(parents=True, exist_ok=True), (
+        f / c.TASKS / 'task-7 - Spout.md').write_text(c.page({'id': 'task-7', 'title': title, 'status': 'To Do', 'created_date': '2026-01-02'}))))
+    both.run(both.web, '--board', 'desk', 'add', title, '--goal', 'It does not drip')
+    assert 'it repeats what is on the board at' in both.run(both.web, '--board', 'notes', 'tell', 'shop', title, code=3)
 
 
 def test_planning_a_task_anew_does_not_make_its_title_ones_own(both):
