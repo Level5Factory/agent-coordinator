@@ -8,6 +8,7 @@ import re
 import sys
 import threading
 import types
+import unicodedata
 import urllib.error
 
 import pytest
@@ -173,19 +174,68 @@ def test_a_person_is_shown_all_of_what_was_stopped(mixed):
     assert 'Our vault / A blue heron' in said and 'it names' in said and 'private terms of attic' in said
 
 
-def test_nothing_is_sent_if_a_private_file_cannot_be_read(tmp_path, monkeypatch):
-    world = tmp_path / 'vault'
-    world.mkdir()
-    c.git('init', '-q', folder=str(world))
-    (world / 'plan.md').write_text(PLAN, encoding='utf-8')
+@pytest.fixture
+def vault(tmp_path, monkeypatch):
+    """A folder of a private repository, and a function that says what of it is in a text."""
+    folder = tmp_path / 'vault'
+    folder.mkdir()
+    c.git('init', '-q', folder=str(folder))
     board, here = c.Board.__new__(c.Board), c.Here.__new__(c.Here)
     board.address, board.projects, here.public = '/srv/notes', {}, lambda addresses: dict.fromkeys(addresses)
-    monkeypatch.setattr(c, 'around', lambda here: ({'https://git.example.com/acme/vault': [str(world)]}, []))
-    assert 'a passage from plan.md' in c.private_in(here, board, [PLAN])[0][1]
-    real = open
-    monkeypatch.setattr('builtins.open', lambda path, *a, **k: real('/no/such/file') if str(path).endswith('plan.md') else real(path, *a, **k))
-    with pytest.raises(c.Failed, match='plan.md cannot be read'):
-        c.private_in(here, board, [PLAN])
+    monkeypatch.setattr(c, 'around', lambda here: ({'https://git.example.com/acme/vault': [str(folder)]}, []))
+    return folder, lambda text: [why for _, why in c.private_in(here, board, [text])]
+
+
+@pytest.mark.parametrize('module, name', [('builtins', 'open'), ('os', 'lstat')])  # the file, or a folder on the way to it
+def test_nothing_is_sent_if_a_private_file_cannot_be_read(vault, monkeypatch, module, name):
+    folder, found = vault
+    (folder / 'plan.md').write_text(PLAN, encoding='utf-8')
+    assert 'a passage from plan.md' in found(PLAN)[0]
+    real, problem = getattr(sys.modules[module], name), [PermissionError(13, 'not allowed')]
+
+    def wanted(path, *args, **more):
+        if str(path).endswith('plan.md'):
+            raise problem[0]
+        return real(path, *args, **more)
+    monkeypatch.setattr('%s.%s' % (module, name), wanted)
+    with pytest.raises(c.Failed, match='plan.md cannot be read: not allowed'):
+        found(PLAN)
+    problem[0] = FileNotFoundError(2, 'gone')  # git still lists a file that somebody has just removed
+    assert found(PLAN) == []
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='the other systems have no such names')
+def test_a_file_with_a_name_in_an_old_encoding_is_compared_too(vault):
+    folder, found = vault
+    with open(bytes(folder) + b'/Pl\xe4ne.md', 'w', encoding='utf-8') as f:
+        f.write(PLAN)
+    assert 'a passage from' in found(PLAN)[0]
+
+
+def test_accents_are_the_same_however_they_are_written(vault):
+    folder, found = vault
+    plan = 'Für den Kessel gibt es im März eine zweite Tülle, die schöner gießt.'
+    for data in (plan.encode('cp1252'), plan.encode('utf-8') + b' \xff', unicodedata.normalize('NFD', plan).encode('utf-8')):
+        (folder / 'plan.md').write_bytes(data)
+        for form in ('NFC', 'NFD'):
+            assert 'a passage from plan.md' in found(unicodedata.normalize(form, plan))[0]
+
+
+def test_a_folder_that_cannot_be_looked_into_hides_no_other(mixed, monkeypatch):
+    for k in ('HOME', 'USERPROFILE', 'GIT_CONFIG_NOSYSTEM'):
+        monkeypatch.setenv(k, mixed.world.env[k])
+    here, real = c.Here(str(mixed.web)), c.reached
+
+    def folders(problem):
+        monkeypatch.setattr(c, 'reached', lambda path: problem if 'attic' in path else real(path))
+        near, shut = c.around(here)
+        return sorted({pathlib.Path(f).name for found in near.values() for f in found}), [(pathlib.Path(f).name, why) for f, why in shut]
+    assert folders(None) == (['attic', 'notes', 'shop', 'vault', 'web'], [])
+    for left_out in (PermissionError(13, 'not allowed'), FileNotFoundError(2, 'gone')):  # what I may not enter, my agent cannot have read
+        assert folders(left_out) == (['notes', 'shop', 'vault', 'web'], [])
+    assert folders(OSError(5, 'broken')) == (['notes', 'shop', 'vault', 'web'], [('attic', 'broken')])
+    monkeypatch.setattr(c, 'listed', lambda folder: ([], OSError(5, 'broken')))
+    assert [why for _, why in c.around(here)[1]] == ['broken', 'broken']
 
 
 SILENT = {'PUBLIC': '', 'PRIVATE': ''}  # a host that answers nobody, such as one that was asked too often
@@ -509,7 +559,7 @@ def test_only_the_same_project_may_repeat_its_words_not_one_of_that_name():
             name: {'repository': owner}}, first={plan: c.moment('2026-01-02T12:00:00Z')})
         board = types.SimpleNamespace(only_for=[], others=[other], me=c.Me('web', 'x', known, public=True))
         assert bool(c.copied(board, [plan])) == found
-        assert not c.copied(board, [plan], c.moment('2026-01-02T11:00:00Z'))  # it was said here before it was said there
+        assert not c.copied(board, [plan], {plan: c.moment('2026-01-02T11:00:00Z')})  # it was said here before it was said there
 
 
 def test_a_person_agrees_to_one_board(both):
@@ -578,9 +628,12 @@ def test_a_private_board_gets_nothing_from_repositories_that_it_is_not_for(priva
     for text, why in ((PLAN, 'a passage from plan.md in vault'), ('Blue Heron is out', 'one of the private terms of vault'), (
             'Ask the vault', 'it names vault'), ('See https://github.com/acme/vault', 'it names github.com/acme/vault')):
         assert why in private.run(private.attic, *lab, 'News', '--text', text, code=3)
-    by_hand(private.world, 'lab', 'attic/ann', lambda f: message(f, 'attic/ann', 'lab', 'News', PLAN + ' Blue Heron is out.'))
+    by_hand(private.world, 'lab', 'attic/ann', lambda f: message(
+        f, 'attic/ann', 'lab', 'News', PLAN + ' Blue Heron is out: https://github.com/acme/vault'))
     said = private.run(private.attic, '--board', 'lab', tool='guard_rails', code=3)
-    assert 'a passage from plan.md in vault' in said and 'one of the private terms of vault' in said and '2 breaches' in said
+    assert 'a passage from plan.md in vault' in said and 'one of the private terms of vault' in said
+    assert 'it names github.com/acme/vault' in said
+    assert 'it names vault' in said and '4 breaches' in said
     private.file(private.vault, c.TERMS, 're:(')
     assert 'What is private here is not known' in private.run(private.attic, *lab, 'Hello', code=1)
 
@@ -592,6 +645,22 @@ def test_a_project_let_in_by_its_name_may_write_its_own_matters(private):
     private.run(private.vault, *place, '--as', 'cellar/ann', 'tell', 'pit', 'News', '--text', PLAN)
     assert 'no breach' in private.run(private.vault, *place, tool='guard_rails')
     assert 'a passage from plan.md in vault' in private.run(private.world.work / 'pit', *place, tool='guard_rails', code=3)
+
+
+def test_a_name_is_stopped_outside_of_a_checkout_too(private):
+    place = ('--board', str(private.world.shared / 'pit.git'))
+    private.run(private.world.project('pit'), 'init', '--only-for', 'local/*/pit', '--only-for', 'cellar')
+    said = private.run(private.world.work, *place, '--as', 'cellar/ann', 'tell', 'pit', 'Ask the vault', code=3)
+    assert 'it names vault' in said
+
+
+def test_a_private_board_asks_its_host_anew_once_for_each_command(mixed):
+    place, asked = ('--board', str(mixed.world.shared / 'vault.git')), pathlib.Path(mixed.env['ASKED'])
+    mixed.run(mixed.vault, *place, 'init')
+    for command in (['claim', 'Paint'], ['done', 'Paint']):
+        asked.write_text('', encoding='utf-8')
+        mixed.run(mixed.vault, *place, *command)
+        assert [url.rpartition('/')[2] for url in asked.read_text(encoding='utf-8').split()].count('vault') == 1
 
 
 def test_a_private_project_does_not_join_a_board_that_everybody_may_be_able_to_read(mixed):

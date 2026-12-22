@@ -44,6 +44,7 @@ import argparse
 import concurrent.futures
 import datetime
 import difflib
+import errno
 import fnmatch
 import functools
 import hashlib
@@ -53,6 +54,7 @@ import random
 import re
 import secrets
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -78,6 +80,7 @@ WAIT = 100                         # seconds until a board counts as out of reac
 RUN = 8                            # so many words in a row that are also in a private place count as copied from it
 SHORT = 5                          # a message on another board with fewer words than this is no sign of anything
 LARGEST = 5_000_000                # larger files are not compared
+GONE = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)  # there is no such file.  Any other error means that there can be one
 TERMS = 'private-terms.txt'        # a file with what must not leave, one term on each line, in any private repository nearby
 # Where a git host tells everybody whether a repository is public.  It answers 404 when it is not, or does not exist.
 HOSTS = {
@@ -365,7 +368,11 @@ def taken_from(found):
         if found[0] != end and found.pop(0) != ',':
             raise ValueError('a comma is missing')
     found.pop(0)
-    return items if start == '[' else dict(items)
+    if start == '[':
+        return items
+    if len(dict(items)) != len(items):
+        raise ValueError('a key is there twice')
+    return dict(items)
 
 
 def text_in(s):
@@ -572,15 +579,16 @@ def known_as(address, branch):
 def around(here):
     """{address: its folders} of this repository, those inside it and those next to it, and what git does not open, with the reason.
 
-    A repository may be there more than once.
+    A repository may be there more than once.  What this user may not list or enter is left out: the agent cannot have read it either.
     """
-    folders = [here.top] if here.top else []
+    folders, out, names, shut = [here.top] if here.top else [], {}, {}, []
     for parent in ([here.top, os.path.dirname(here.top)] if here.top else [here.folder]):
-        try:
-            folders += sorted(e.path for e in os.scandir(parent) if e.is_dir() and os.path.exists(os.path.join(e.path, '.git')))
-        except OSError:
-            pass
-    out, names, shut = {}, {}, []
+        entries, unlisted = listed(parent)
+        for path, problem in [(parent, unlisted)] if unlisted else [(p, reached(os.path.join(p, '.git'))) for p in entries]:
+            if not problem:
+                folders.append(path)
+            elif problem.errno not in (*GONE, errno.EACCES, errno.EPERM):
+                shut.append((path, problem.strerror or str(problem)))
     for f in folders:
         try:
             there = Here(f)
@@ -591,6 +599,24 @@ def around(here):
         except (Failed, OSError) as e:
             shut.append((f, str(e)))
     return out, shut
+
+
+def listed(folder):
+    """What is in a folder, and what went wrong."""
+    try:
+        with os.scandir(folder) as entries:
+            return sorted(e.path for e in entries), None
+    except OSError as e:
+        return [], e
+
+
+def reached(path):
+    """What goes wrong on the way to a file, or None if it is there."""
+    try:
+        os.stat(path)
+    except OSError as e:
+        return e
+    return None
 
 
 def find(here):
@@ -684,21 +710,21 @@ def private_in(here, board, texts, own=None):
     """
     runs: dict = {}
     for t in texts:
-        w = tokens(t)
-        for i in range(len(w) - RUN + 1):
-            runs.setdefault(tuple(w[i:i + RUN]), set()).add(t)
+        for run in in_a_row(t, RUN):
+            runs.setdefault(run, set()).add(t)
     heads, (near, shut), plain = {r[0] for r in runs}, around(here), {
-        t: '\n'.join((bare(u), ' '.join(bare(u).split()))) for t in texts for u in [unicodedata.normalize('NFC', t)]}
+        t: '\n'.join((bare(u), ' '.join(bare(u).split()), unicodedata.normalize('NFKC', bare(u)))) for t in texts for u in [
+            unicodedata.normalize('NFC', t)]}
     if shut:
         raise Failed('What is private here is not known, because git does not open %s: %s' % shut[0])
     near = {a: folders for a, folders in near.items() if not meant_for(board, repository(a))}
     listed = {p.get('repository') for p in board.projects.values() if p.get('public') == 'yes'}
     owners = {tuple(known.split('/')[:2]) for known in [*map(repository, near), *filter(None, listed)] if known.partition('/')[0] in HOSTS}
-    links = {t: ['https://' + m.replace(':', '/') for m in LINK.findall(ELSEWHERE.sub('github.com/', t))] + [
+    links = {t: ['https://' + m.replace(':', '/') for m in LINK.findall(ELSEWHERE.sub('github.com/', plain[t]))] + [
         # or just owner/name, for an owner that is near
         'https://%s/%s/%s' % (host, owner, name) for host, owner in owners
-        for name in re.findall(r'(?<![\w/.-])%s/([\w.-]*\w)' % re.escape(owner), t, re.I)] for t in texts}
-    links = {t: [x for x in found if not meant_for(board, repository(x))] for t, found in links.items()}
+        for name in re.findall(r'(?<![\w/.-])%s/([\w.-]*\w)' % re.escape(owner), plain[t], re.I)] for t in texts}
+    links = {t: sorted({x for x in found if not meant_for(board, repository(x))}) for t, found in links.items()}
     answers = here.public([*near, *(x for found in links.values() for x in found)])
     hits = [(t, 'it names %s, which is private or not known to be public' % repository(x)) for t in texts for x in links[t]
             if not answers[x] and (answers[x] is False or repository(x) not in listed)]
@@ -706,7 +732,7 @@ def private_in(here, board, texts, own=None):
         known = repository(address)
         name, listing, files = known.rpartition('/')[2], os.path.join(folder, TERMS), []
         if not answers[address]:
-            files = git('ls-files', '-z', '-c', '-o', '--exclude-standard', folder=folder).stdout.decode('utf-8', 'replace').split('\0')
+            files = [os.fsdecode(f) for f in git('ls-files', '-z', '-c', '-o', '--exclude-standard', folder=folder).stdout.split(b'\0')]
         ours = terms(listing) if TERMS in files or os.path.lexists(listing) else []  # git may ignore it, so it can be in a public one too
         hits += [(t, 'it holds one of the private terms of %s' % name) for t in texts if any(re.search(s, plain[t], re.I | re.M) for s in ours)]
         if answers[address] or known == repository(board.address):  # whoever reads a board can read the rest of its repository too
@@ -719,16 +745,18 @@ def private_in(here, board, texts, own=None):
             own is None or t in own) and spoken(name, plain[t]) and not usual(here, name)]
         for path in filter(None, files if runs else ()):
             full = os.path.join(folder, path)
-            if os.path.islink(full) or not os.path.isfile(full) or os.path.getsize(full) > LARGEST:
-                continue
             try:
+                about = os.lstat(full)
+                if not stat.S_ISREG(about.st_mode) or about.st_size > LARGEST:
+                    continue
                 with open(full, 'rb') as f:
                     data = f.read()
             except OSError as e:
+                if e.errno in GONE:
+                    continue
                 raise Failed('What is private here is not known, because %s cannot be read: %s' % (full, e.strerror))
-            text = data.decode(coding(data), 'replace')
-            w = [] if '\0' in text[:8000] else tokens(text)
-            hits += sorted({(t, 'it holds a passage from %s in %s' % (path, why)) for i, first in enumerate(w) if first in heads
+            hits += sorted({(t, 'it holds a passage from %s in %s' % (path, why)) for text in readings(data) if '\0' not in text[:8000]
+                            for w in [tokens(text)] for i, first in enumerate(w) if first in heads
                             for t in runs.get(tuple(w[i:i + RUN]), ())})
     return hits
 
@@ -745,6 +773,8 @@ def spoken(name, text):
 
 def usual(here, word):
     """Whether what this project has shared already uses a word, on one of its five newest branches."""
+    if not here.top:
+        return False
     refs = git('for-each-ref', '--sort=-committerdate', '--format=%(refname)', 'refs/remotes/%s/' % here.remote(), folder=here.top)
     last = [r for r in refs.stdout.decode('utf-8', 'replace').split() if not r.endswith('/' + BRANCH)][:5]
     return bool(last) and git('grep', '-qiIE', '(^|[^[:alnum:]_-])%s([^[:alnum:]_-]|$)' % word, *last, folder=here.top, check=False,
@@ -754,6 +784,14 @@ def usual(here, word):
 def coding(data):
     """How a file with text is written.  Some programs on Windows use the second way."""
     return 'utf-8-sig' if data[:2] not in (b'\xff\xfe', b'\xfe\xff') else 'utf-16'
+
+
+def readings(data):
+    """The text of a file.  If it is no proper UTF-8, it may be in the older encoding of Western Europe, so that is a second way to read it."""
+    try:
+        return [data.decode(coding(data))]
+    except UnicodeDecodeError:
+        return [data.decode(kind, 'replace') for kind in (coding(data), 'cp1252')]
 
 
 def terms(path):
@@ -791,13 +829,14 @@ def terms(path):
 
 def tokens(text):
     """The words of a text, as they are compared.  The signs that Backlog.md puts between the parts of a task are none."""
-    return re.findall(r'[^\W_]+', bare(re.sub('<!-- [A-Z:_]+ -->', ' ', text)).casefold())
+    text = bare(re.sub('<!-- [A-Z:_]+ -->', ' ', text)).casefold()
+    return re.findall(r'[^\W_]+', unicodedata.normalize('NFKC', text))  # an accent can be a sign of its own, or a part of its letter
 
 
 def copied(board, texts, at=None):
     """[(text, why)] for each text that repeats what is on another board, if this one has other readers than that one.
 
-    With `at`, what came there after that time does not count.
+    `at` says when each of them was written, if that is not now.  What came there later does not count.
     """
     out = []
     for other in board.others:
@@ -812,15 +851,23 @@ def copied(board, texts, at=None):
         there = [t for m in other.messages.values() if project_of(m['from']) != mine for t in told(m)] + [
             t for w in other.work.values() for t in told(w) if t != w['subject'] or project_of(w.get('planned-by') or '') != mine] + [
             t for name, p in other.projects.items() if name != mine and p.get('public') != 'yes' for t in told(p)]
-        there = [t for t in there if at is None or other.first.get(t, at) <= at]
+        since: dict = {}  # the words in a row that are there, and when they first were
+        for t in there:
+            for run in in_a_row(t, min(RUN, max(SHORT, len(tokens(t))))):
+                since[run] = min(other.first.get(t, LONG_AGO), since.get(run, NEVER))
         for t in texts:
-            new = ' %s ' % ' '.join(tokens(t))
-            for old in there:
-                w = tokens(old)
-                if len(w) >= SHORT and any(' %s ' % ' '.join(w[i:i + RUN]) in new for i in range(max(1, len(w) - RUN + 1))):
-                    out.append((t, 'it repeats what is on the board at %s, which has other readers' % shown(other.place)))
-                    break
+            if any(since.get(run, NEVER) <= (at[t] if at else now()) for n in range(SHORT, RUN + 1) for run in in_a_row(t, n)):
+                out.append((t, 'it repeats what is on the board at %s, which has other readers' % shown(other.place)))
     return out
+
+
+LONG_AGO, NEVER = (t.replace(tzinfo=datetime.timezone.utc) for t in (datetime.datetime.min, datetime.datetime.max))
+
+
+def in_a_row(text, n):
+    """Each `n` words that stand in a row in a text."""
+    w = tokens(text)
+    return [tuple(w[i:i + n]) for i in range(len(w) - n + 1)]
 
 
 TOLD = ('subject', 'about', 'note', 'text', 'evidence', 'decided-by', 'wake', 'wiki', 'more')
@@ -838,7 +885,7 @@ def each(goal):
 
 def closed(board):
     """Stop if everybody can read a board that is meant for private matters."""
-    if board.only_for and (board.openness() == PUBLIC or readable_by_all(board.address)):
+    if board.only_for and (board.openness() == PUBLIC or board.open_to_strangers):
         raise Refused('Nothing was sent. This board is meant for private matters, but everybody can read its repository, or its host does '
                       'not say who can. Tell your person.')
 
@@ -886,6 +933,17 @@ ANY = 'any project'                # may use a board that does not say whom it i
 PRIVATE, SHARED, PUBLIC = 1, 2, 3  # who may read a board: only some projects, any that can read a private repository, or everybody
 
 
+def contents(folder, blobs):
+    """{id: text} of these files in a git repository, read at once, because each start of git takes time."""
+    data, at, out = git('cat-file', '--batch', folder=folder, stdin=b''.join(b + b'\n' for b in blobs)).stdout, 0, {}
+    for b in blobs:
+        end = data.index(b'\n', at)
+        size = int(data[at:end].split()[2])
+        out[b] = data[end + 1:end + 1 + size].decode('utf-8', 'replace')
+        at = end + size + 2
+    return out
+
+
 class Board:
     publish = False         # whether a person agreed that the text may leave the project
     barred = broken = None     # why it is not for me, or cannot be read
@@ -907,6 +965,11 @@ class Board:
         """Whom it is for, in words.  If it cannot be read now, what this checkout remembers, or nothing."""
         return ', '.join(self.only_for) or ANY if not self.broken else apart(as_dict(self.here.memory.get('used-by')).get(
             known_as(*self.place), ''))[0]
+
+    @functools.cached_property
+    def open_to_strangers(self):
+        """Whether everybody can read it, asked anew by each command, because that can change."""
+        return readable_by_all(self.address)
 
     def unsure(self):
         """Whether somebody else could reach it, and its host does not say who can read it."""
@@ -934,13 +997,8 @@ class Board:
         self.tip = self.git('rev-parse', 'refs/heads/board').stdout.decode().strip()
         entries = [e.split(b'\t', 1) for e in self.git('ls-tree', '-r', '-z', self.tip).stdout.split(b'\0') if e]
         blobs = [(meta.split()[2], path.decode('utf-8', 'replace')) for meta, path in entries if meta.split()[1] == b'blob']
-        data = self.git('cat-file', '--batch', stdin=b''.join(sha + b'\n' for sha, _ in blobs)).stdout
-        self.files, at = {}, 0
-        for _, path in blobs:
-            end = data.index(b'\n', at)
-            size = int(data[at:end].split()[2])
-            self.files[path] = data[end + 1:end + 1 + size].decode('utf-8', 'replace')
-            at = end + size + 2
+        texts = contents(self.folder, [sha for sha, _ in blobs])
+        self.files = {path: texts[sha] for sha, path in blobs}
         self.read()
 
     def look(self):
@@ -1033,6 +1091,8 @@ class Board:
     def change(self, what, edit):
         """Commit what `edit` says, {path: text, or None to remove it}, on top of whatever the board holds at that moment."""
         end = time.monotonic() + PATIENCE
+        if self.only_for:
+            _ = self.open_to_strangers  # asked before the board is fetched, or others would be faster meanwhile
         while time.monotonic() < end:
             self.fetch()
             if self.barred:

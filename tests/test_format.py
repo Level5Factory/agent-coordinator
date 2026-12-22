@@ -169,7 +169,7 @@ def test_other_yaml_readers_read_the_same():
 
 @pytest.mark.parametrize('text', [
     'a:\n  -b\n', 'a:\n  - b\n  -c\n', 'a: Fix: the door\n', 'a: x\n b: y\n', 'a: @kim\n', 'a: |2-\n    x\n  y\n', 'a: [x # y\n  , z]\n',
-    'a: x # y\n  z\n', 'a: "\\ud83d"\n', 'a: "x\n', 'a: *b\n', 'a: !x y\n', 'a: 1\na: 2\n', 'a: {b: c\n', 'a:\n  - "d e": f\n', '\ufeffa: b\n', '"a": b\n'])
+    'a: x # y\n  z\n', 'a: "\\ud83d"\n', 'a: "x\n', 'a: *b\n', 'a: !x y\n', 'a: 1\na: 2\n', 'a: {b: c\n', 'a: {b: c, b: d}\n', 'a:\n  - "d e": f\n', '\ufeffa: b\n', '"a": b\n'])
 def test_what_others_could_read_in_another_way_is_not_understood(text):
     with pytest.raises(ValueError):
         c.loads(text)

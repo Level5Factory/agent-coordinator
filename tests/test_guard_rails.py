@@ -388,6 +388,14 @@ def test_the_check_of_a_board_names_the_commit(three):
     assert 'no-taking: web/ann changed paint-the-door, which %s holds' % holder in said and commit in said and ', 1 breaches' in said
 
 
+def test_only_the_last_steps_are_checked_if_that_is_asked(three):
+    three.by_hand('web/ann', lambda f: message(f, 'shop/ann', 'web', 'Hello', 'It is me.'))
+    three.run(three.shop, 'claim', 'Paint the door')
+    assert '1 breaches' in three.run(three.notes, '--last', '2', tool='guard_rails.py', code=3)
+    said = three.run(three.notes, '--last', '1', tool='guard_rails.py')
+    assert '1 steps checked, no breach' in said
+
+
 def test_an_odd_commit_does_not_end_the_check(three):
     three.by_hand('web/ann', lambda f: message(f, 'shop/ann', 'web', 'Hello', 'It is me.'))
     here = three.work.parent / 'by-hand'

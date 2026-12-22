@@ -259,22 +259,23 @@ def outside(here, place, history, others, rules):
     commit, author, at, _, after, _ = history[-1]
     board = State({**after, 'board.yaml': rules})
     board.address = place[0]
-    if board.only_for and (here.public([place[0]])[place[0]] or c.readable_by_all(place[0])):
+    if board.only_for and (here.public([place[0]])[place[0]] or board.open_to_strangers):
         out.append(('right-board', commit, author, at, 'left a board for private matters where everybody can read it'))
     declared = {n: p['repository'] for n, p in board.projects.items() if p.get('public') == 'yes' and isinstance(p.get('repository'), str)}
     answers = here.public(['https://' + r for r in declared.values()])
     out += [('no-leaks', commit, author, at, 'left %s on the board as public, but its host says that it is not' % n)
             for n, r in declared.items() if answers['https://' + r] is False and not board.only_for]
     board.others, hits = others, []
-    for text, (_, author, at, _) in texts.items():
-        name = c.project_of(author)
+    for name in {c.project_of(author) for _, author, _, _ in texts.values()}:
         board.me = c.Me(name, '', declared.get(name, ''), public=name in declared)
-        hits += c.copied(board, [text], at)
+        hits += c.copied(board, [t for t, (_, author, _, _) in texts.items() if c.project_of(author) == name],
+                         {t: at for t, (_, _, at, _) in texts.items()})
     mine = c.repository(here.address()) if here.top else ''
     ours = {n for n, p in board.projects.items() if mine and p.get('repository') == mine and (n in declared or board.only_for)}
     own = {t for t, (_, author, _, _) in texts.items() if c.project_of(author) in ours}
     board.me = c.Me('', '', mine if c.within(board.only_for, *ours) else '')  # a private board can be for a project by its name
-    for text, why in hits + c.private_in(here, board, list(texts), own):
+    order = {t: n for n, t in enumerate(texts)}
+    for text, why in sorted(hits + c.private_in(here, board, list(texts), own), key=lambda hit: order[hit[0]]):
         commit, author, at, path = texts[text]
         out.append(('no-leaks', commit, author, at, 'wrote %s: %s' % (path, why)))
     return out
@@ -290,21 +291,24 @@ def steps(place, folder):
         git('fetch', '-q', '--no-tags', '--', place[0], '+refs/heads/%s:refs/heads/board' % place[1])
     except c.Failed as e:
         raise c.Failed('The board at %s cannot be read: %s' % (c.shown(place), e))
-    files = {}
-    rows = git('log', '--first-parent', '--reverse', '--format=%H%x09%P%x09%at%x09%an', 'board').decode('utf-8', 'replace')
-    rows, at = rows.strip('\n').split('\n'), None
-    for row in rows:
-        commit, parents, when, author = row.split('\t', 3)
+    log = git('log', '--first-parent', '--reverse', '--format=%H%x09%T%x09%P%x09%at%x09%an', 'board').decode('utf-8', 'replace')
+    rows: list = [row.split('\t', 4) for row in log.strip('\n').split('\n')]
+    trees = [EMPTY, *(row[1] for row in rows)]
+    # What changed from each tree to the next: a line with the two, and then for each file what changed and its name.
+    parts = iter(git('diff-tree', '--stdin', '-r', '-z', '--no-renames', stdin=''.join(
+        '%s %s\n' % pair for pair in zip(trees, trees[1:])).encode()).split(b'\0'))
+    changes: list = []
+    for part in parts:
+        *heads, what = part.split(b'\n')
+        changes += [[] for _ in heads]
+        if what:
+            _, mode, _, sha, kind = what.split()
+            changes[-1].append((next(parts).decode('utf-8', 'replace'), None if kind == b'D' else sha if mode != b'160000' else b''))
+    texts = {None: None, b'': '', **c.contents(folder, list({sha for step in changes for _, sha in step if sha}))}  # b'': another repository
+    files, at = {}, None
+    for (commit, _, parents, when, author), step in zip(rows, changes):
         at, before = time_of(when), at
-        fields = git('diff-tree', '-r', '-z', '--no-renames', parents.split()[0] if parents else EMPTY, commit).split(b'\0')
-        after = dict(files)
-        for meta, path in zip(fields[::2], fields[1::2]):
-            sha, kind = meta.split()[3].decode(), meta.split()[4]
-            name = path.decode('utf-8', 'replace')
-            if kind == b'D':
-                after.pop(name, None)
-            else:  # a link to another repository has no text
-                after[name] = git('cat-file', 'blob', sha).decode('utf-8', 'replace') if meta.split()[1] != b'160000' else ''
+        after = {p: t for p, t in {**files, **{name: texts[sha] for name, sha in step}}.items() if t is not None}
         yield commit, author, at or before or EARLY, files, after, [
             *(['joined two histories'] if ' ' in parents else []),
             *(['gave a step a time that cannot be right'] if not at or before and at < before - LATE or at > c.now() + LATE else [])]
