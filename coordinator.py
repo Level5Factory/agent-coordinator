@@ -820,6 +820,7 @@ class Board:
 
 STATUS = {'free': 'To Do', 'offered': 'To Do', 'held': 'In Progress', 'done': 'Done'}  # to do and somebody's: it is offered to them
 TASK = ('type', 'id', 'title', 'status', 'assignee', 'reporter', 'until', 'note', 'waiting', 'dependencies', 'published', 'updated_date')
+MESSAGE = ('type', 'id', 'title', 'generated', 'to', 'state', 'answers', 'context', 'urgent', 'work', 'offer', 'published', 'sources')
 ENTRY = ('type', 'id', 'title', 'description', 'resource', 'public', 'wiki', 'wake', 'published', 'generated')
 CRITERIA = re.compile(r'(?m)^## Acceptance Criteria[ \t]*\n(?:(?!## ).*(?:\n|\Z))*')
 CRITERION = re.compile(r'(?m)^- \[([ xX])\] (?:#\d+ )?(.*\S)')
@@ -898,12 +899,12 @@ def message_in(name, text):
     """What the file of a message says, or None."""
     try:
         head, body = page_in(text)
-        h = loads(head, ('type', 'id', 'title', 'generated', 'to', 'state', 'answers', 'context', 'urgent', 'work', 'offer', 'published',
-                         'sources'))
+        h = loads(head, MESSAGE)
         made, decided = h['generated'], [x for x in as_list(h.pop('sources', None)) if isinstance(x, dict)
                                          and str(x.get('author')).startswith('human:')]
         m = {**{k: v for k, v in h.items() if isinstance(v, str) and v}, 'id': name, 'kind': h['type'], 'about': h['title'],
-             'from': made['by'], 'sent': stamp(moment(made['at'])), 'to': [str(t) for t in as_list(h['to'])], 'text': body}
+             'from': made['by'], 'sent': stamp(moment(made['at'])), 'to': [str(t) for t in as_list(h['to'])], 'text': body,
+             'more': foreign(head, MESSAGE)}
         if decided:
             m.update({'decided-by': decided[0]['author'][6:], 'evidence': str(decided[0].get('resource') or '')})
     except (KeyError, ValueError, TypeError):

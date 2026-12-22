@@ -19,7 +19,7 @@ import tempfile
 import coordinator as c
 
 EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
-WRITTEN = ('subject', 'goal', 'note', 'text')  # what somebody says in a task
+WRITTEN = ('subject', 'goal', 'note', 'text', 'more')  # what somebody says in a task; more: under keys that the tool does not know
 
 
 class State(c.Board):
@@ -104,7 +104,8 @@ def breaches(before, after, author, at):
             breach('own-name', 'changed %s, which belongs to %s', path, name)
         if folder == c.PROJECTS and path in after and not now.only_for:
             told = now.projects.get(name, {})
-            if any(told.get(k) for k in ('repository', 'about', 'wake')) and told.get('public') != 'yes' and told.get('published') != 'yes':
+            if any(told.get(k) for k in ('repository', 'about', 'wake', 'text', 'more')) and 'yes' not in (
+                    told.get('public'), told.get('published')):
                 breach('no-leaks', 'wrote about %s, which is not known to be public', name)
         if folder != c.MESSAGES:
             continue
@@ -120,8 +121,8 @@ def breaches(before, after, author, at):
         if not m:
             breach('plain-files', 'left %s in a form that is not understood', path)
             continue
-        texts = (m['about'], m['text'], m.get('decided-by') or '', m.get('evidence') or '')
-        if m['text'] or not (m.get('answers') or m.get('work') or m.get('offer')):  # without a text, these only repeat a title
+        texts = (m['about'], m['text'], m['more'], m.get('decided-by') or '', m.get('evidence') or '')
+        if m['text'] or m['more'] or not (m.get('answers') or m.get('work') or m.get('offer')):  # without a text, these only repeat a title
             said('message ' + name, m.get('published'))
         talk = now.conversation(m)
         if m['from'] != author:
