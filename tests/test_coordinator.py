@@ -1,5 +1,6 @@
 import json
 import re
+import types
 
 import pytest
 
@@ -13,6 +14,15 @@ def test_two_commands_at_once_keep_what_the_other_noted(three, monkeypatch):
     two.remember(looked='today')
     now = c.Here(str(three.shop)).memory
     assert now['work'] == 'task-1' and now['looked'] == 'today' and now['agent']
+
+
+def test_two_first_commands_at_once_are_one_agent(three, monkeypatch):
+    monkeypatch.setenv('HOME', three.env['HOME'])
+    here = three.clone('shop', 'shop-2')
+    both = [c.Here(str(here)) for _ in range(2)]
+    first, second = [c.identity(h, None)(types.SimpleNamespace(projects={}, files={}, place=('x', 'y'), openness=lambda: c.SHARED, only_for=[]))
+                     for h in both]
+    assert first.agent == second.agent == c.Here(str(here)).memory['agent']
 
 
 def me(world, here):
@@ -36,6 +46,32 @@ def test_the_board_is_found_in_a_repository_next_to_it_or_inside_it(world):
     assert 'No board was found' in world.run(web, 'inbox', code=1)
     world.git(web, 'clone', '-q', str(world.shared / 'notes.git'), str(web / 'notes'))
     assert 'shared/notes.git' in world.run(web, 'inbox').replace('\\', '/')
+
+
+def test_a_board_that_was_used_stays_known_when_its_clone_is_gone(world):
+    world.run(world.project('notes'), 'init', '--only-for', 'local/*')
+    shop = world.project('shop')
+    world.run(shop, 'claim', 'Paint the door')
+    (world.work / 'notes').rename(world.work.parent / 'elsewhere')
+    for later in ({}, {'TOMORROW': 'yes', 'PUBLIC': '', 'PRIVATE': '', 'ASKED': str(world.work.parent / 'asked')}):
+        said = world.run(shop, 'coordinator', 'inbox', tool='tests/pretend.py', env=later) if later else world.run(shop, 'inbox')
+        assert 'YOUR WORK: Paint the door' in said
+
+
+def test_the_error_says_how_many_repositories_were_not_asked(world, monkeypatch):
+    monkeypatch.setattr(c, 'NEARBY', 2)
+    for n in range(4):
+        world.project('p%d' % n)
+    with pytest.raises(c.NoBoard, match=' 2 more that are near were not asked'):
+        c.places(c.Here(str(world.work / 'p0')))
+
+
+def test_nobody_speaks_for_a_project_of_another_repository(three):
+    who = me(three, three.shop)
+    three.run(three.shop, 'claim', 'Paint the door')
+    said = three.run(three.web, '--as', who, 'done', 'Paint the door', '--note', 'It is green', code=1)
+    assert 'shop is another project than this one' in said
+    assert 'You are shop/ann' in three.run(three.shop, '--as', 'shop/ann', 'inbox')
 
 
 def test_a_board_that_is_not_near_is_named_once(world):
@@ -183,7 +219,7 @@ def test_boards_are_looked_for_once_a_day_if_one_is_known(three, monkeypatch):
     for k, v in three.env.items():
         monkeypatch.setenv(k, v)
     asked = []
-    monkeypatch.setattr(c, 'find', lambda here: asked.append(here) or ([], []))
+    monkeypatch.setattr(c, 'find', lambda here: asked.append(here) or ([], [], 0))
     here = c.Here(str(three.project('alone')))
     for _ in range(2):
         with pytest.raises(c.NoBoard):

@@ -1,4 +1,5 @@
 # The tests on the systems that the shared checks leave out, and on the oldest Python that is promised.
+# The review waits for these jobs too, and there is none if one of them failed.  So nothing that breaks a system is merged by itself.
 name: platforms
 
 on:

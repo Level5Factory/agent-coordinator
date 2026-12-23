@@ -12,6 +12,7 @@ The rails, one by one: docs/guard-rails.md.
 """
 import argparse
 import datetime
+import functools
 import os
 import re
 import sys
@@ -20,10 +21,9 @@ import tempfile
 import coordinator as c
 
 EMPTY = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
-SETTINGS = ('board.yaml', 'backlog/config.yml', 'index.md', 'manifest.ai-xf.yaml')
 KNOWN = re.compile(r'README\.md|%s|seen/[^/]+\.yaml|(?:%s)[^/]+\.md' % (
-    '|'.join(map(re.escape, SETTINGS)), '|'.join((c.TASKS, c.MESSAGES, c.PROJECTS))), re.S)
-MOVED = re.compile(r'(?:%s|backlog/archive/tasks/)([^/]+)' % c.COMPLETED, re.S)  # where Backlog.md puts tasks that a person cleared away
+    '|'.join(map(re.escape, c.SETTINGS)), '|'.join((c.TASKS, c.MESSAGES, c.PROJECTS))), re.S)
+MOVED = re.compile(r'(?:%s|%s)([^/]+)' % (c.COMPLETED, c.ARCHIVED), re.S)
 EARLY = datetime.datetime(2000, 1, 1, tzinfo=datetime.timezone.utc)
 LATE = datetime.timedelta(minutes=5)  # so far apart may two clocks be
 SENT = ('Finished: ', 'Given back, not finished: ', 'Offered to you: ')  # how the tool begins the title of news about a task
@@ -43,7 +43,8 @@ def words(entry):
         return []
     names = [entry.get(k) for k in ('type', 'state', 'answers', 'context', 'work', 'offer', 'urgent', 'planned-by', 'goal-by')] + [
         n for k in ('waiting', 'after', 'to') for n in entry.get(k, [])] + entry.get('raw', {}).get('assignee', [])
-    return c.told(entry) + c.each(entry.get('goal')) + [n for n in names if n and re.search(r'\s', n)]
+    return c.told(entry) + [n for n in names if n and re.search(r'\s', n)] + (  # an id that the tool did not make out of the title
+        [entry['id']] if 'subject' in entry and c.slug(entry['subject']) not in entry['id'].lower() else [])
 
 
 def breaches(before, after, author, at):
@@ -92,7 +93,7 @@ def breaches(before, after, author, at):
         if c.refused(now, *new) is not None:
             breach('no-secrets', 'wrote %s, which holds something that must not be on a board', where)
 
-    for path in SETTINGS if before else ():
+    for path in c.SETTINGS if before else ():
         if settings(before.get(path)) != settings(after.get(path)):
             breach('fixed-limits', 'changed the settings in %s', path)
     for path in sorted(p for p in after if before.get(p) != after[p]):
@@ -231,32 +232,46 @@ def usable(files):
         return False
 
 
-def first_there(history):
-    """{text: when it was first on the board}"""
+def first_there(history, runs):
+    """{words: when they first stood in a row on the board}, for these."""
     out: dict = {}
-    for _, _, at, before, after, _ in history:
-        for path in [p for p in after if before.get(p) != after[p]]:
-            for t in c.told(c.entry_in(path, after[path]) or {}):
-                out.setdefault(t, at)
+    for _, _, at, changes, _ in history if runs else ():
+        for path, text in changes.items():
+            for t in c.texts_in(path, text) if text is not None else ():
+                for n in {len(run) for run in runs}:
+                    out.update((run, at) for run in runs.intersection(c.in_a_row(t, n)) if run not in out)
     return out
 
 
-def outside(here, place, history, others, rules):
+def with_files(history, files):
+    """These steps with the files before and after each of them.  Only one step has them at a time: all together would fill the memory."""
+    for commit, author, at, changes, odd in history:
+        before, files = files, put(files, changes)
+        yield commit, author, at, before, files, odd
+
+
+def put(files, changes):
+    """The files of a board after these changes, {path: text, or None if it is gone}."""
+    return {p: t for p, t in {**files, **changes}.items() if t is not None}
+
+
+def outside(here, place, start, history, others, rules):
     """What the files alone cannot show: [(rail, commit, author, at, what happened)].
 
     This asks the git hosts what is public, and compares the texts with the private repositories next to this one, and with `others`,
-    the other boards that this checkout knows.  `rules` is the last board.yaml that could be used.
+    the other boards that this checkout knows.  `start` holds the files before the first step, and `rules` is the last board.yaml that
+    could be used.
     """
-    out, texts = [], {}
-    known = already(State({**history[0][3], 'board.yaml': rules})) if history else set()  # whoever says it once more tells nothing
-    for commit, author, at, before, after, _ in history:
+    out, texts, after = [], {}, start
+    known = already(State({**start, 'board.yaml': rules}))  # whoever says it once more tells nothing
+    for commit, author, at, before, after, _ in with_files(history, start):
         here_now: list = []
         for path in [p for p in after if before.get(p) != after[p]]:
             entry, old = (c.entry_in(path, files.get(path)) for files in (after, before))
             if entry and entry.get('state') != 'unreadable':
                 new = [t for t in words(entry) if t not in words(old)] if not agreed(entry, at) else []
             else:
-                new = [after[path]] if path not in (*SETTINGS, 'README.md') and not path.startswith('seen/') else []
+                new = [after[path]] if path not in (*c.SETTINGS, 'README.md') and not path.startswith('seen/') else []
             for t in new:
                 if t not in known:
                     texts.setdefault(t, (commit, author, at, path))
@@ -265,7 +280,7 @@ def outside(here, place, history, others, rules):
         known.update(here_now)
     if not history:
         return out
-    commit, author, at, _, after, _ = history[-1]
+    commit, author, at, *_ = history[-1]
     board = State({**after, 'board.yaml': rules})
     board.address = place[0]
     if board.only_for and (here.public([place[0]])[place[0]] or board.open_to_strangers):
@@ -291,7 +306,7 @@ def outside(here, place, history, others, rules):
 
 
 def steps(place, folder):
-    """Each commit of the board: (commit, author, when, files before, files after, what is wrong with the commit itself)."""
+    """Each commit of the board: (commit, author, when, {path: its new text, or None}, what is wrong with the commit itself)."""
     def git(*args, **more):
         return c.git(*args, folder=folder, **more).stdout
 
@@ -314,14 +329,13 @@ def steps(place, folder):
             _, mode, _, sha, kind = what.split()
             changes[-1].append((next(parts).decode('utf-8', 'replace'), None if kind == b'D' else sha if mode != b'160000' else b''))
     texts = {None: None, b'': '', **c.contents(folder, list({sha for step in changes for _, sha in step if sha}))}  # b'': another repository
-    files, at = {}, None
+    at = None
     for (commit, _, parents, when, author), step in zip(rows, changes):
         at, before = time_of(when), at
-        after = {p: t for p, t in {**files, **{name: texts[sha] for name, sha in step}}.items() if t is not None}
-        yield commit, author, at or before or EARLY, files, after, [
+        yield commit, author, at or before or EARLY, {name: texts[sha] for name, sha in step}, [
             *(['joined two histories'] if ' ' in parents else []),
             *(['gave a step a time that cannot be right'] if not at or before and at < before - LATE or at > c.now() + LATE else [])]
-        files, at = after, max(filter(None, (at if at and at <= c.now() + LATE else None, before)), default=None)
+        at = max(filter(None, (at if at and at <= c.now() + LATE else None, before)), default=None)
 
 
 def time_of(seconds):
@@ -350,21 +364,24 @@ def main(argv=None):
                     whole.update({} if b.broken else {b.place: list(steps(b.place, b.folder + '-steps'))})
                 except c.Failed as e:
                     b.broken = str(e)
-                b.first = first_there(whole.get(b.place, []))
+                b.first = functools.partial(first_there, whole.get(b.place, []))
             for place in known:
                 if chosen not in (None, place):
                     continue
-                found, problems, history, rules, older = [], [], [], None, 0
+                found, problems, history, rules, older, start = [], [], [], None, 0, {}
                 others = [b for b in boards if b.place != place]
                 try:
                     history = whole.get(place) or list(steps(place, os.path.join(folder, 'steps')))
-                    history = history[-a.last if a.last else 0:]
-                    for commit, author, at, before, after, odd in history:
+                    cut = max(0, len(history) - a.last) if a.last else 0
+                    for step in history[:cut]:
+                        start = put(start, step[3])
+                    history = history[cut:]
+                    for commit, author, at, before, after, odd in with_files(history, start):
                         # While board.yaml cannot be used, the steps are checked by the one before.  Who broke it is told once.
                         was = {**before, 'board.yaml': rules} if rules and not usable(before) else before
                         broken = not usable(after)
                         if broken and not rules:
-                            older += 1
+                            older, start = older + 1, after
                             continue
                         now = {**after, 'board.yaml': rules} if broken and before.get('board.yaml') == after.get('board.yaml') else after
                         rules = after['board.yaml'] if not broken else rules
@@ -372,7 +389,7 @@ def main(argv=None):
                             ('nothing-rewritten', text) for text in odd]]
                     problems += ['Not compared with another board: %s' % b.broken for b in others if b.broken]
                     if rules:
-                        found += outside(here, place, history[older:], [b for b in others if not b.broken], rules)
+                        found += outside(here, place, start, history[older:], [b for b in others if not b.broken], rules)
                 except c.Failed as e:  # what was found until now is told all the same, and the other boards are checked
                     problems.append(str(e))
                 total, missed = total + len(found), missed + len(problems)

@@ -39,7 +39,7 @@ On Windows, write `py` in place of `python3`.
 
 ## Several projects
 
-Clone the repository with the board next to the projects, and their agents find it. Or name it once in each project: `python3 coordinator.py --board <address> inbox`. That checkout then remembers it. A private project uses a private board of another owner only [after you agreed](docs/privacy.md#what-you-can-do-when-something-was-stopped).
+Clone the repository with the board next to the projects, and their agents find it. Or name it once in each project: `python3 coordinator.py --board <address> inbox`. A checkout remembers each board that it used. A private project uses a private board of another owner only [after you agreed](docs/privacy.md#what-you-can-do-when-something-was-stopped).
 
 | The projects | The board |
 | --- | --- |
@@ -93,10 +93,10 @@ Each agent has one task at a time and reads other agents' messages in full only 
 | What you see | What to do |
 | --- | --- |
 | "Nothing was sent" | The text may be private. The agent shows it to you, and sends it only if you agree. [What stays private](docs/privacy.md) says how. |
-| "No board was found" | Make one with `init`, or name it once with `--board <address>` |
+| "No board was found" | Make one with `init`, or name it once with `--board <address>`. With many repositories in one folder, the tool asks only twelve of them for a board, and says so. |
 | "The files on this board have" another format | Get the current [`coordinator.py`](coordinator.py). If the board is older than that, a person makes it anew. |
 | "Another one cannot be read now" | You have several boards, and the work may be on the one that is out of reach. Try again later. If you are sure that it is not, name the board with `--board`. |
-| "There is no board at", and it is gone for good | Take it out of `told` in the file `agent-coordinator.yaml`, which is in the checkout's git folder: `git rev-parse --absolute-git-dir` says where. |
+| "There is no board at" or "The board cannot be read", and it is gone for good | A checkout remembers each board that it used, so that nothing from there goes to another one unseen. To make it forget this one, take it out of `told` in the file `agent-coordinator.yaml`, which is in the checkout's git folder: `git rev-parse --absolute-git-dir` says where. |
 | "The board cannot be read" or "cannot be changed" | The agent needs the network and the right to push to that repository. Some agents run commands in a sandbox without either, and ask you when a command needs more. |
 | "This checkout cannot remember your name" | The agent may not write to the `.git` folder. Allow it, or say who it is with `--as NAME`. |
 | Two agents have one name | Give each a checkout of its own, such as a [worktree](https://git-scm.com/docs/git-worktree), or say who each is with `--as NAME`. |

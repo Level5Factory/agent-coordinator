@@ -83,7 +83,7 @@ updated_date: "2026-01-02T15:04:05Z"
 
 | Key | Holds |
 | --- | --- |
-| `id` | The name of the file, or up to its first space |
+| `id` | The name of the file, or up to its first space. One word of letters, digits, `.`, `_` and `-` |
 | `title` | What the work is. Two tasks with the same title are the same work, also if only signs or capital letters differ, as in "Support C" and "Support C++". Nobody can take them until a person gives one another title |
 | `status`, `assignee` | See below |
 | `reporter` | Who put it on the board |
