@@ -229,6 +229,21 @@ def test_this_repository_is_looked_through_once(mixed, monkeypatch):
     assert sorted(len(folders) for folders in c.around(c.Here(str(mixed.web)))[0].values()) == [1] * 5
 
 
+def test_a_repository_with_its_files_in_worktrees_only_is_compared_too(mixed):
+    folder = mixed.world.work / 'mill'
+    mixed.world.project('grain')
+    folder.mkdir()
+    mixed.world.git(folder, 'clone', '-q', '--bare', str(mixed.world.shared / 'grain.git'), '.bare')
+    (folder / '.git').write_text('gitdir: ./.bare\n')
+    mixed.run(mixed.web, 'tell', 'shop', 'Hello', '--text', PLAN)
+    mixed.world.git(folder, 'worktree', 'add', '-q', 'here', 'main')
+    mixed.world.git(folder, 'worktree', 'add', '-q', '-b', 'more', '../../far', 'main')
+    for where in (folder / 'here', mixed.world.work.parent / 'far'):
+        (where / 'plan.md').write_text(PLAN, encoding='utf-8')
+        assert 'a passage from plan.md in grain' in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', 'So: ' + PLAN, code=3)
+        (where / 'plan.md').unlink()
+
+
 def test_a_host_whose_answer_breaks_off_says_nothing(monkeypatch):
     class Broken(io.BytesIO):
         def read(self, *_):

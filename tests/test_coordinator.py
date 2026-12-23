@@ -98,6 +98,20 @@ def test_a_repository_without_a_remote_shares_the_board_with_its_worktrees(world
     assert first.startswith('alone/') and second.startswith('alone/') and first != second
 
 
+@pytest.mark.parametrize('folder, name', [('MyApp', 'myapp'), ('My  App [1]', 'my-app-1'), ('Caf\u00c9', 'caf'), ('\u65e5\u672c', '[0-9a-f]{12}')])
+def test_a_folder_can_have_any_name(world, folder, name):
+    here = world.work / folder
+    here.mkdir()
+    world.git(here, 'init', '-q')
+    world.run(here, 'init')
+    assert re.fullmatch(name + '/[0-9a-f]+', me(world, here))
+    world.run(here, 'claim', 'Paint the door')
+    assert 'no breach' in world.run(here, tool='guard_rails.py')
+    late = world.project('Late')
+    world.run(late, 'init', '--only-for', 'local/*/Late')
+    assert me(world, late).startswith('late/')
+
+
 def test_two_projects_with_one_name_stay_apart(three):
     (three.shared / 'other').mkdir()
     three.git(three.shared, 'clone', '-q', '--bare', str(three.shared / 'shop.git'), str(three.shared / 'other' / 'shop.git'))

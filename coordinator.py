@@ -47,6 +47,7 @@ import difflib
 import errno
 import fnmatch
 import functools
+import glob
 import hashlib
 import http.client
 import json
@@ -505,7 +506,7 @@ class Here:
 def repository(address):
     """A name for a repository that is the same however it is reached: host/owner/name, or a fingerprint of its folder."""
     if is_path(address):
-        return 'local/%s/%s' % (hashlib.sha256(address.encode()).hexdigest()[:12], folder_name(address))
+        return 'local/%s/%s' % (hashlib.sha256(address.encode()).hexdigest()[:12], line(folder_name(address)).lower())
     return re.sub(r'(\.git)?/*$', '', on_host(address)).lower()
 
 
@@ -581,6 +582,7 @@ def around(here):
     """{address: its folders} of this repository, those inside it and those next to it, and what cannot be opened, with the reason.
 
     A repository may be there more than once.  One that this user may not enter is left out: the agent cannot have read it either.
+    One that has its files in worktrees only counts with those.
     """
     folders, out, names, shut = {os.path.realpath(here.top): here.top} if here.top else {}, {}, {}, []
     for parent in ([here.top, os.path.dirname(here.top)] if here.top else [here.folder]):
@@ -592,11 +594,17 @@ def around(here):
                 folders.setdefault(os.path.realpath(path), path)
             elif problem.errno not in (*GONE, errno.EACCES, errno.EPERM):
                 shut.append((path, problem.strerror or str(problem)))
-    for f in folders.values():
+    look = list(folders.values())
+    for f in look:
         try:
             there = Here(f)
             if there.top and os.path.samefile(there.top, f):
                 out.setdefault(names.setdefault(repository(there.address()), there.address()), []).append(f)
+            elif git('rev-parse', '--is-bare-repository', folder=f, check=False).stdout.strip() == b'true':
+                rows = git('worktree', 'list', '--porcelain', folder=f).stdout.split(b'\n')
+                inside = {os.path.realpath(p): p for p in (os.fsdecode(r[9:]) for r in rows if r.startswith(b'worktree '))}
+                look += [p for real, p in inside.items() if real not in folders and not reached(os.path.join(p, '.git'))]
+                folders.update(inside)
             else:  # such as a worktree whose repository was moved
                 shut.append((f, there.closed or 'it belongs to a repository that is not there'))
         except (Failed, OSError) as e:
@@ -1337,7 +1345,7 @@ def project_in(text):
         out = {k: v for k, v in h.items() if isinstance(v, str) and v}
         address = known = out.get('resource', '')
         if address.startswith('local:'):
-            known = address.replace(':', '/', 1)
+            known = address.replace(':', '/', 1).lower()
         elif re.match(r'[\w-]+(\.[\w-]+)+/', address) or not is_path(address):  # somebody may have written it in another way
             known = repository(address if not is_path(address) else 'https://' + address)
         return {**{k: v for k, v in out.items() if k in ('title', 'public', 'wiki', 'wake', 'published', 'resource')},
@@ -1473,8 +1481,8 @@ def identity(here, given):
             agent = secrets.token_hex(3)
             here.remember(must=True, agent=agent)
     known, about = (repository(here.address()), here.about()) if here.top else ('', '')
-    words = [re.sub(r'[^a-z0-9._-]+', '-', w).strip('-._') for w in known.split('/')]
-    choices = [project] if project else [c[:64] for c in (words[-1], '-'.join(words[-2:]), '-'.join(words))
+    words = list(filter(None, (re.sub(r'[^a-z0-9._-]+', '-', w).strip('-._') for w in known.split('/'))))
+    choices = [project] if project else [c[:64] for c in (*words[-1:], '-'.join(words[-2:]), '-'.join(words))
                                          if NAME.fullmatch(c[:64]) and c != 'all']
     number, wiki = numbered(known), WIKI if here.top and os.path.isfile(os.path.join(here.top, WIKI)) else ''
     is_public = here.public([here.address()])[here.address()] if here.top else None
@@ -2338,7 +2346,8 @@ def init(here, a, place, folder):
     open_to_all = here.public([place[0]])[place[0]]
     if open_to_all is None and not a.shared:
         open_to_all = readable_by_all(place[0])  # its host does not say
-    circle = [f.lower() for f in a.only_for or ([repository(here.address())] if home and not open_to_all and not a.shared else [])]
+    mine = [glob.escape(repository(here.address()))] if home and not open_to_all and not a.shared else []
+    circle = [f.lower() for f in a.only_for or mine]
     if circle and open_to_all:
         raise Refused('A board for private matters cannot be here, because everybody can read this repository.')
     board = Board(place, folder, identity(here, a.agent), here)
