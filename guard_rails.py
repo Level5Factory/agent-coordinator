@@ -352,9 +352,13 @@ def main(argv=None):
     ap.add_argument('--board', metavar='ADDRESS')
     ap.add_argument('--last', type=int, metavar='N', help='only the last N steps')
     a = ap.parse_args(argv)
+    if a.last is not None and a.last < 1:
+        ap.error('--last needs a number above 0')
     try:
         here, total, missed, plain = c.Here(), 0, 0, State({'board.yaml': 'format: %s\n' % c.FORMAT})
         known, chosen = c.places(here, a.board)
+        if here.silent:
+            print(c.unheard(here), file=sys.stderr)
         with tempfile.TemporaryDirectory(prefix='agent-board-') as folder:
             boards = [c.Board(p, os.path.join(folder, str(n)), lambda board: c.Me('nobody', 'nobody'), here) for n, p in enumerate(known)]
             whole: dict = {}

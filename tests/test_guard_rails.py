@@ -422,6 +422,8 @@ def test_only_the_last_steps_are_checked_if_that_is_asked(three):
     assert '1 steps checked, no breach' in said
     three.by_hand('web/ann', lambda f: (f / DOOR).unlink())  # what was there before the last steps is known
     assert 'web/ann' in three.run(three.notes, '--last', '1', tool='guard_rails.py', code=3)
+    for wrong in ('0', '-1'):
+        assert 'a number above 0' in three.run(three.notes, '--last', wrong, tool='guard_rails.py', code=2)
 
 
 def test_a_name_in_any_language_does_not_end_the_check(three):

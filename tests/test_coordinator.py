@@ -58,12 +58,62 @@ def test_a_board_that_was_used_stays_known_when_its_clone_is_gone(world):
         assert 'YOUR WORK: Paint the door' in said
 
 
-def test_the_error_says_how_many_repositories_were_not_asked(world, monkeypatch):
-    monkeypatch.setattr(c, 'NEARBY', 2)
-    for n in range(4):
-        world.project('p%d' % n)
-    with pytest.raises(c.NoBoard, match=' 2 more that are near were not asked'):
-        c.places(c.Here(str(world.work / 'p0')))
+def test_a_repository_that_gives_no_answer_is_named_and_asked_again(world):
+    for name in ('notes', 'other'):
+        world.run(world.project(name), 'init', '--only-for', 'local/*')
+    shop, away = world.project('shop'), world.shared / 'away.git'
+    (world.shared / 'other.git').rename(away)
+    for args in (['inbox'], ['claim', 'Paint the door'], ['add', 'Paint the wall', '--goal', 'It is red']):
+        said = world.run(shop, *args)
+        assert 'other.git. If there is a board' in said and said.count('No answer from') == 1, args
+    away.rename(world.shared / 'other.git')
+    said = world.run(shop, 'inbox')
+    assert 'No answer' not in said and 'other.git (branch' in said
+    away.mkdir()
+    (world.shared / 'other.git').rename(away / 'other.git')
+    late = world.project('late')
+    world.git(world.work / 'other', 'update-ref', 'refs/remotes/origin/agent-board', 'HEAD')  # the clone knows that there is one
+    said = world.run(late, 'claim', 'Paint the gate', '--goal', 'It is blue', code=1)
+    assert 'other.git (branch agent-board) cannot be read' in said and 'No answer' not in said
+
+
+def test_a_repository_that_cannot_be_opened_is_named_too(three):
+    lab = three.project('lab')
+    (three.web / '.git' / 'HEAD').rename(three.web / 'HEAD')
+    for _ in range(2):
+        assert 'No answer from %s.' % three.web in three.run(lab, 'inbox')
+    (three.web / 'HEAD').rename(three.web / '.git' / 'HEAD')
+    assert 'No answer' not in three.run(lab, 'inbox')
+
+
+@pytest.mark.parametrize('text', [
+    '', 'agent: abc\n  - told\n', 'agent: abc\nmy notes\n', 'told: ["/srv/notes.git"]\n', 'told: [{a: b}]\n', 'used-by: ["local/notes#agent-board"]\n', 'agent: [a, b]\n', '\udcff', None])
+def test_nothing_goes_on_if_it_is_not_known_what_was_agreed_to(three, text):
+    path = three.shop / '.git' / c.MEMORY
+    path.unlink()
+    path.mkdir() if text is None else path.write_text(text, encoding='utf-8', errors='surrogateescape')
+    for args in (['inbox'], ['tell', 'web', 'Hello']):
+        said = three.run(three.shop, *args, code=1)
+        assert 'What this checkout remembers cannot be read' in said and c.MEMORY in said and 'Tell your person' in said
+    if text is None:
+        path.rmdir()
+    else:
+        assert path.read_text(encoding='utf-8', errors='surrogateescape') == text
+        path.unlink()
+    three.run(three.shop, 'inbox')
+
+
+def test_a_file_that_another_command_has_open_is_tried_again(monkeypatch):
+    monkeypatch.setattr(c, 'os', types.SimpleNamespace(name='nt'))
+    monkeypatch.setattr(c.time, 'sleep', lambda _: None)
+    answers = iter([PermissionError(13, 'in use'), 'done'])
+
+    def step():
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    assert c.patiently(step) == 'done'
 
 
 def test_nobody_speaks_for_a_project_of_another_repository(three):
@@ -219,7 +269,7 @@ def test_boards_are_looked_for_once_a_day_if_one_is_known(three, monkeypatch):
     for k, v in three.env.items():
         monkeypatch.setenv(k, v)
     asked = []
-    monkeypatch.setattr(c, 'find', lambda here: asked.append(here) or ([], [], 0))
+    monkeypatch.setattr(c, 'asked', lambda addresses, _: asked.append(1) or dict.fromkeys(addresses, 2))
     here = c.Here(str(three.project('alone')))
     for _ in range(2):
         with pytest.raises(c.NoBoard):

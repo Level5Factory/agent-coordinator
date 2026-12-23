@@ -77,13 +77,14 @@ COMPLETED, ARCHIVED = 'backlog/completed/', 'backlog/archive/tasks/'  # where Ba
 SETTINGS = ('board.yaml', 'backlog/config.yml', 'index.md', 'manifest.ai-xf.yaml')  # made with the board, and changed only by a person
 TASKS, MESSAGES, PROJECTS = 'backlog/tasks/', 'backlog/docs/messages/', 'backlog/docs/projects/'  # where Backlog.md looks for them
 MEMORY = 'agent-coordinator.yaml'  # in the checkout's git folder: this agent's name, and the board that was found
-NEARBY = 12                        # so many neighbouring repositories are asked for a board over the network
+AT_ONCE = 12                       # so many are asked over the network at the same time
 PATIENCE = 100                     # seconds in which a change is tried again while others are faster
 WAIT = 100                         # seconds until a board counts as out of reach
 RUN = 8                            # so many words in a row that are also in a private place count as copied from it
 SHORT = 5                          # a message on another board with fewer words than this is no sign of anything
 LARGEST = 5_000_000                # larger files are not compared
 GONE = (errno.ENOENT, errno.ENOTDIR, errno.ELOOP)  # there is no such file.  Any other error means that there can be one
+DENIED = (errno.EACCES, errno.EPERM)
 TERMS = 'private-terms.txt'        # a file with what must not leave, one term on each line, in any private repository nearby
 # Where a git host tells everybody whether a repository is public.  It answers 404 when it is not, or does not exist.
 HOSTS = {
@@ -420,6 +421,16 @@ def foreign(head, mine):
     return out
 
 
+def patiently(step, *args, **more):
+    """Do this with a file that another command may have open.  Only Windows refuses that, for a moment."""
+    for _ in range(20 if os.name == 'nt' else 0):
+        try:
+            return step(*args, **more)
+        except PermissionError:
+            time.sleep(0.05)
+    return step(*args, **more)
+
+
 # ---- where am I, and who -----------------------------------------------------------------------------------------------
 class Here:
     """The checkout this runs in, if any, and what it remembers."""
@@ -429,19 +440,34 @@ class Here:
         r = git('rev-parse', '--show-toplevel', '--absolute-git-dir', '--git-common-dir', folder=self.folder, check=False)
         self.top = self.own = self.common = None
         self.closed = said(r) if r.returncode and b'not a git repository' not in r.stderr else ''  # such as one of another user
-        self.memory = {}
+        self.silent = []  # the repositories nearby that could not be asked for a board
         self.heard = {}  # what the git hosts said since this command began, also if that was nothing
         if r.returncode == 0:
             top, own, common = r.stdout.decode('utf-8', 'replace').splitlines()
             self.top, self.own, self.common = top, own, os.path.abspath(os.path.join(self.folder, common))
-            self.memory = self.recall()
+
+    @functools.cached_property
+    def memory(self):
+        return self.recall() if self.own else {}
 
     def recall(self):
+        """What this checkout remembers.  If that cannot be read, everything stops: nobody knows which boards it used, and who agreed to them."""
+        path = os.path.join(self.own, MEMORY)
         try:
-            with open(os.path.join(self.own, MEMORY), encoding='utf-8') as f:
-                return loads(f.read())
-        except (OSError, ValueError):
+            with patiently(open, path, encoding='utf-8') as f:
+                memory = loads(f.read())
+            for k in memory:
+                entries = [memory[k]] if k in ('agent', 'work', 'looked', 'asked', 'person-says') else as_list(memory[k])
+                if not all(isinstance(e, str) and (k not in ('told', 'found', 'used-by') or e.partition(' ')[2]) and (
+                        k != 'agent' or NAME.fullmatch(e)) for e in entries):
+                    raise ValueError('%s does not hold what belongs there' % k)
+            if not memory:
+                raise ValueError('it is empty')
+            return memory
+        except FileNotFoundError:
             return {}
+        except (OSError, ValueError) as e:
+            raise Failed('What this checkout remembers cannot be read: %s: %s. Tell your person: %s' % (path, getattr(e, 'strerror', None) or e, HELP))
 
     def remember(self, must=False, **values):
         """Keep these for the next time, and say whether that worked.  Only the name must be kept: without it, an agent is new each time."""
@@ -452,7 +478,7 @@ class Here:
             try:
                 with open('%s.%d' % (path, os.getpid()), 'w', encoding='utf-8') as f:
                     f.write(dumps(self.memory))
-                os.replace(f.name, path)
+                patiently(os.replace, f.name, path)
             except OSError as e:
                 if not must:
                     return False
@@ -466,9 +492,10 @@ class Here:
 
     def address(self):
         """Where this repository is shared: its remote, or the repository itself if it has none."""
-        if not self.remote():
+        remote = self.remote()
+        if not remote:
             return self.common
-        url = git('remote', 'get-url', self.remote(), folder=self.top).stdout.decode().strip()
+        url = git('remote', 'get-url', remote, folder=self.top).stdout.decode().strip()
         return os.path.abspath(os.path.join(self.top, url)) if is_path(url) else url
 
     def public(self, addresses):
@@ -482,7 +509,7 @@ class Here:
         old = old if self.memory.get('asked') == today else yes | no
         ask = sorted({n for n in known.values() if n not in self.heard and (n in old or n not in yes | no) and n.partition('/')[0] in HOSTS})
         if ask:
-            with concurrent.futures.ThreadPoolExecutor(NEARBY) as pool:
+            with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
                 self.heard.update(zip(ask, pool.map(public, ask)))
             answers = {n: self.heard[n] for n in ask if self.heard[n] is not None}
             yes, no = yes - set(answers) | {n for n in answers if answers[n]}, no - set(answers) | {n for n in answers if not answers[n]}
@@ -547,9 +574,13 @@ def folder_name(path):
     return re.sub(r'\.git$', '', os.path.basename(os.path.dirname(path) if os.path.basename(path) == '.git' else path))
 
 
+def without_password(address):
+    return re.sub(r'(://)[^/@]*@', r'\1', address)
+
+
 def shown(place):
-    """An address and its branch for people, without a password."""
-    return '%s (branch %s)' % (re.sub(r'(://)[^/@]*@', r'\1', place[0]), place[1])
+    """An address and its branch for people."""
+    return '%s (branch %s)' % (without_password(place[0]), place[1])
 
 
 def place_of(text):
@@ -581,39 +612,74 @@ def known_as(address, branch):
 
 
 def around(here):
-    """{address: its folders} of this repository, those in it, next to it and around it, and what cannot be opened, with the reason.
+    """{address: its folders} of this repository, those next to it and around it, and those in all of these, at any depth, and what cannot
+    be opened, with the reason.
 
     A repository may be there more than once.  One that this user may not enter is left out: the agent cannot have read it either.
     One that has its files in worktrees only counts with those.
     """
-    folders, out, names, shut = {os.path.realpath(here.top): here.top} if here.top else {}, {}, {}, []
-    entries = above(here.top) if here.top else []  # this one can be a part of another, such as a submodule
-    for parent in ([here.top, *entries[:1]] if here.top else [here.folder]):
-        inside, unlisted = listed(parent)
-        entries += inside
-        shut += [(parent, unlisted.strerror or str(unlisted))] if unlisted else []  # what is in there can be read by whoever knows its name
-    for path in entries:
-        problem = reached(os.path.join(path, '.git'))
-        if not problem:
-            folders.setdefault(os.path.realpath(path), path)
-        elif problem.errno not in (*GONE, errno.EACCES, errno.EPERM):
+    out, names, shut, seen, look = {}, {}, [], set(), []
+
+    def add(path, known=False):
+        problem = None if known else reached(os.path.join(path, '.git'))
+        if problem and problem.errno not in (*GONE, *DENIED):
             shut.append((path, problem.strerror or str(problem)))
-    look = list(folders.values())
-    for f in look:
+        if not problem and os.path.realpath(path) not in seen:
+            seen.add(os.path.realpath(path))
+            look.append(path)
+
+    if here.top:
+        add(here.top, known=True)
+    outer = above(here.top) if here.top else []  # this one can be a part of another, such as a submodule
+    for path in outer:
+        add(path)
+    for parent in ([here.top, *outer[:1]] if here.top else [here.folder]):
+        entries, unlisted = listed(parent)
+        shut += [(parent, unlisted.strerror or str(unlisted))] if unlisted else []  # what is in there can be read by whoever knows its name
+        for e in entries:
+            add(e.path)
+    for f in look:  # it grows on the way
         try:
             there = Here(f)
             if there.top and os.path.samefile(there.top, f):
-                out.setdefault(names.setdefault(repository(there.address()), there.address()), []).append(f)
+                address = there.address()
+                out.setdefault(names.setdefault(repository(address), address), []).append(f)
+                more, closed = nested(here, f)
+                shut += closed
             elif git('rev-parse', '--is-bare-repository', folder=f, check=False).stdout.strip() == b'true':
-                rows = git('worktree', 'list', '--porcelain', folder=f).stdout.split(b'\n')
-                inside = {os.path.realpath(p): p for p in (os.fsdecode(r[9:]) for r in rows if r.startswith(b'worktree '))}
-                look += [p for real, p in inside.items() if real not in folders and not reached(os.path.join(p, '.git'))]
-                folders.update(inside)
+                more = [os.fsdecode(r[9:]) for r in git('worktree', 'list', '--porcelain', folder=f).stdout.split(b'\n') if r.startswith(b'worktree ')]
             else:  # such as a worktree whose repository was moved
-                shut.append((f, there.closed or 'it belongs to a repository that is not there'))
+                raise Failed(there.closed or 'it belongs to a repository that is not there')
+            for path in more:
+                add(path)
         except (Failed, OSError) as e:
             shut.append((f, str(e)))
     return out, shut
+
+
+def nested(here, folder):
+    """The repositories in this one: its submodules, and what lies in a folder that git does not know.  And what cannot be looked into."""
+    rows = git('ls-files', '-z', '-s', *(('-o', '--directory') if unknown_too(here, folder) else ()), folder=folder).stdout.split(b'\0')
+    out = [os.path.join(folder, os.fsdecode(r.partition(b'\t')[2])) for r in rows if r.startswith(b'160000 ')]
+    todo, shut = [os.path.join(folder, os.fsdecode(r[:-1])) for r in rows if r.endswith(b'/')], []
+    while todo:
+        f = todo.pop()
+        entries, problem = listed(f)
+        if problem and problem.errno not in GONE:
+            barred = reached(os.path.join(f, '.git'))  # who may not enter it cannot read what is in there, but who may only not list it can
+            shut += [] if barred and barred.errno in DENIED else [(f, problem.strerror or str(problem))]
+        elif any(e.name == '.git' for e in entries):
+            out.append(f)
+        else:
+            todo += [e.path for e in entries if e.is_dir(follow_symlinks=False)]
+    return out, shut
+
+
+def unknown_too(here, folder):
+    """Whether files count that git does not know.  This repository can lie in a home folder that is one too, and whoever has that tells
+    git to leave them out."""
+    return not (here.top and folder in above(here.top) and git(
+        'config', '--local', 'status.showUntrackedFiles', folder=folder, check=False).stdout.strip() == b'no')
 
 
 def above(folder):
@@ -626,7 +692,7 @@ def listed(folder):
     """What is in a folder, and what went wrong."""
     try:
         with os.scandir(folder) as entries:
-            return sorted(e.path for e in entries), None
+            return sorted(entries, key=lambda e: e.path), None
     except OSError as e:
         return [], e
 
@@ -640,35 +706,42 @@ def reached(path):
     return None
 
 
-def find(here):
-    """The boards in the repositories that `around` finds, those that gave no answer, and how many were not asked."""
-    addresses = around(here)[0]
-    near = dict(list(addresses.items())[:NEARBY])  # this one is the first
+def asked(addresses, seconds):
+    """{address: 0 if this repository has a board, 2 if it has none, or something else if it gave no answer}, in this time for all of them."""
+    end = time.monotonic() + seconds
 
-    def asked(address):
-        return git('ls-remote', '--exit-code', '--', address, 'refs/heads/' + BRANCH, check=False, seconds=30,
+    def ask(address):
+        return git('ls-remote', '--exit-code', '--', address, 'refs/heads/' + BRANCH, check=False, seconds=max(1, end - time.monotonic()),
                    env={'GCM_INTERACTIVE': 'never'}).returncode
 
-    with concurrent.futures.ThreadPoolExecutor(NEARBY) as pool:
-        answers = dict(zip(near, pool.map(asked, near)))
-    found = [(a, BRANCH) for a, f in addresses.items() if (answers[a] == 0 if a in near else git(
-        'for-each-ref', 'refs/remotes/*/' + BRANCH, folder=f[0], check=False).stdout.strip())]
-    return found, [a for a in near if answers[a] not in (0, 2)], len(addresses) - len(near)
+    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+        return dict(zip(addresses, pool.map(ask, addresses)))
 
 
 def places(here, named=None):
     """All boards that this checkout knows, and the one of them that is `named` by its address or its repository's name.
 
-    It looks for them once a day.  One that was used stays known: see `keep`.
+    It looks for them once a day.  Whoever gives no answer is asked again by the next command.  One that was used stays known: see `keep`.
     """
-    today, memory, silent, more = stamp(now())[:10], here.memory, [], 0
+    memory, shut = here.memory, []
     told, found = (places_in(memory.get(k)) for k in ('told', 'found'))
-    usual = [place_of(b) for b in [os.environ.get('COORDINATOR_BOARD')] if b]
-    if memory.get('looked') != today or not found + told + usual:
-        new, silent, more = find(here)
-        found = new + [p for p in found if p[0] in silent]
-        here.remember(looked=today, found=list(map(noted, found)))
+    silent, usual = as_list(memory.get('silent')), [place_of(b) for b in [os.environ.get('COORDINATOR_BOARD')] if b]
+    if memory.get('looked') != stamp(now())[:10] or not found + told + usual:
+        near, shut = around(here)
+        answers = asked(near, 30)
+        found = [(a, BRANCH) for a in near if answers[a] == 0 or answers[a] != 2 and git(
+            'for-each-ref', 'refs/remotes/*/' + BRANCH, folder=near[a][0], check=False).stdout.strip()] + [
+            p for p in found if answers.get(p[0]) not in (0, 2, None)]
+    elif silent:
+        answers = asked(silent, 5)
+        found += [(a, BRANCH) for a in silent if answers[a] == 0]
+    else:
+        answers = {}
+    here.remember(looked='' if shut else stamp(now())[:10], found=[noted(p) for p in dict.fromkeys(found)],
+                  silent=[a for a, answer in answers.items() if answer not in (0, 2)])
     out, chosen = list({same(p): p for p in told + found + usual}.values()), None  # what was found has the newest address
+    here.silent = [without_password(a) for a, answer in answers.items() if answer not in (0, 2) and same((a, BRANCH)) not in map(same, out)] + [
+        path for path, _ in shut]
     if named:
         fit = [p for p in out if same(p) == same(place_of(named))] or [p for p in out if folder_name(p[0]).lower() == named.lower()]
         chosen = fit[0] if fit else None
@@ -679,10 +752,15 @@ def places(here, named=None):
             chosen = place_of(named)
             out.append(chosen)
     if not out:
-        raise NoBoard('No board was found in this repository, around it or next to it.%s%s Name it once with --board ADDRESS, or make one with init.'
-                      % (' These could not be asked: %s.' % ', '.join(shown((a, BRANCH)) for a in silent) if silent else '',
-                         ' %d more that are near were not asked.' % more if more else ''))
+        raise NoBoard('No board was found in this repository, around it or next to it.%s Name it once with --board ADDRESS, or make one with init.'
+                      % (' ' * bool(here.silent) + unheard(here)))
     return out, chosen
+
+
+def unheard(here):
+    """What to say about the repositories nearby that could not be asked for a board, or nothing."""
+    return 'No answer from %s. If there is a board, it is not known what it says about your work.' % ', '.join(
+        here.silent[:3] + ['%d more' % (len(here.silent) - 3)] * (len(here.silent) > 3)) if here.silent else ''
 
 
 def keep(here, *boards):
@@ -756,10 +834,7 @@ def private_in(here, board, texts, own=None):
         known = repository(address)
         name, listing, files = known.rpartition('/')[2], os.path.join(folder, TERMS), []
         if not answers[address]:
-            # This one can lie in a home folder that is a repository too.  Whoever has that tells git to leave out what is not in it.
-            quiet = here.top and folder in above(here.top) and git(
-                'config', '--local', 'status.showUntrackedFiles', folder=folder, check=False).stdout.strip() == b'no'
-            files = [os.fsdecode(f) for f in git('ls-files', '-z', '-c', *(() if quiet else ('-o', '--exclude-standard')),
+            files = [os.fsdecode(f) for f in git('ls-files', '-z', '-c', *(('-o', '--exclude-standard') if unknown_too(here, folder) else ()),
                                                  folder=folder).stdout.split(b'\0')]
         ours = terms(listing) if TERMS in files or os.path.lexists(listing) else []  # git may ignore it, so it can be in a public one too
         hits += [(t, 'it holds one of the private terms of %s' % name) for t in texts if any(re.search(s, plain[t], re.I | re.M) for s in ours)]
@@ -2536,7 +2611,7 @@ def main(argv=None):
             who = identity(here, a.agent)
             known, chosen = places(here, a.place if a.what == 'agree' else a.board)
             boards = [Board(place, os.path.join(folder, str(n)), who, here) for n, place in enumerate(known)]
-            with concurrent.futures.ThreadPoolExecutor(NEARBY) as pool:
+            with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
                 list(pool.map(Board.look, boards))
             for b in boards:
                 b.others = [o for o in boards if o is not b]
@@ -2556,6 +2631,8 @@ def main(argv=None):
             board = usable[0] if chosen else pick(usable, a)
             if len(boards) > 1 and (hasattr(a, 'work') or hasattr(a, 'whom') or a.what == 'next'):
                 print('On the board at %s.%s' % (shown(board.place), board.readers()))
+            if here.silent and a.what in ('inbox', 'status', 'claim', 'next', 'add'):
+                print(unheard(here))
             a.run(board, a)
             if a.what in ('inbox', 'status') and any(b.broken for b in boards):
                 return 1

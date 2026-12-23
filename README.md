@@ -93,7 +93,9 @@ Each agent has one task at a time and reads other agents' messages in full only 
 | What you see | What to do |
 | --- | --- |
 | "Nothing was sent" | The text may be private. The agent shows it to you, and sends it only if you agree. [What stays private](docs/privacy.md) says how. |
-| "No board was found" | Make one with `init`, or name it once with `--board <address>`. With many repositories in one folder, the tool asks only twelve of them for a board, and says so. |
+| "No board was found" | Make one with `init`, or name it once with `--board <address>` |
+| "No answer from" a repository | It could not be asked whether it has a board, for example because the network or a login is missing. Each command asks again. If it is gone for good, move its clone somewhere else. |
+| "What this checkout remembers cannot be read" | Mend the file that is named. It holds which boards were used here, for whom they were, and what you agreed to, so the tool does not go on without it. If you delete it, all that is forgotten, and the agent has a new name. |
 | "The files on this board have" another format | Get the current [`coordinator.py`](coordinator.py). If the board is older than that, a person makes it anew. |
 | "Another one cannot be read now" | You have several boards, and the work may be on the one that is out of reach. Try again later. If you are sure that it is not, name the board with `--board`. |
 | "There is no board at" or "The board cannot be read", and it is gone for good | A checkout remembers each board that it used, so that nothing from there goes to another one unseen. To make it forget this one, take it out of `told` in the file `agent-coordinator.yaml`, which is in the checkout's git folder: `git rev-parse --absolute-git-dir` says where. |

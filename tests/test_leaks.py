@@ -255,6 +255,38 @@ def test_a_repository_that_this_one_lies_in_is_compared_too(mixed, how):
     mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3)  # a repository next to it is compared whole
 
 
+@pytest.mark.parametrize('where, how', [('web/libs/deep/vault-2', 'submodule'), ('web/libs/deep/vault-2', 'unknown'),
+                                        ('web/libs/deep/vault-2', 'ignored'), ('attic/libs/deep/vault-2', 'submodule')])
+def test_a_private_repository_is_found_at_any_depth(mixed, where, how):
+    place, inner = str(mixed.world.shared / 'vault.git'), mixed.world.work / where
+    outer = mixed.world.work / where.partition('/')[0]
+    mixed.vault.rename(mixed.world.work.parent / 'far')  # so it is not next to the project any more
+    inner.parent.mkdir(parents=True)
+    if how == 'submodule':
+        mixed.world.git(outer, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', '-b', 'main', place, 'libs/deep/vault-2')
+    else:
+        mixed.world.git(outer, 'clone', '-q', place, str(inner))
+    if how == 'ignored':
+        (outer / '.gitignore').write_text('/libs/\n')
+    (inner / 'plan.md').write_text(PLAN, encoding='utf-8')
+    (inner / 'private-terms.txt').write_text('Blue Heron\n')
+    for text, why in ((PLAN, 'a passage from plan.md in vault, which is private'), ('See the blue heron', 'one of the private terms of vault')):
+        assert why in mixed.run(mixed.web, 'tell', 'shop', 'News', '--text', text, code=3)
+    mixed.world.by_hand('web/ann', lambda f: message(f, 'web/ann', 'shop', 'News', PLAN))
+    assert 'a passage from plan.md in vault' in mixed.run(mixed.web, tool='guard_rails', code=3)
+
+
+def test_a_folder_inside_that_cannot_be_looked_into_stops_everything(mixed, monkeypatch):
+    for k in ('HOME', 'USERPROFILE', 'GIT_CONFIG_NOSYSTEM'):
+        monkeypatch.setenv(k, mixed.world.env[k])
+    (mixed.web / 'deep' / 'er').mkdir(parents=True)
+    here, real, enter = c.Here(str(mixed.web)), c.listed, c.reached
+    monkeypatch.setattr(c, 'listed', lambda folder: ([], PermissionError(13, 'not allowed')) if folder.endswith('er') else real(folder))
+    assert [why for _, why in c.around(here)[1]] == ['not allowed']  # `ls` fails there, but whoever knows a name in it can read that
+    monkeypatch.setattr(c, 'reached', lambda path: PermissionError(13, 'not allowed') if 'er' in pathlib.Path(path).parts else enter(path))
+    assert c.around(here)[1] == []
+
+
 def test_a_repository_with_its_files_in_worktrees_only_is_compared_too(mixed):
     folder = mixed.world.work / 'mill'
     mixed.world.project('grain')
