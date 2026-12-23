@@ -74,11 +74,11 @@ class World:
             (folder / 'board.yaml').write_text(re.sub('(?m)^(%s):.*\n' % keys, '', old) + text, encoding='utf-8')
         self.by_hand('notes/person', change)
 
-    def by_hand(self, author, change):
+    def by_hand(self, author, change, board='notes'):
         """A step on the board without the tool: `change` gets the folder with its files."""
-        here = self.work.parent / 'by-hand'
+        here = self.work.parent / ('by-hand' + board.replace('notes', ''))
         if not here.exists():
-            self.git(self.work, 'clone', '-q', '-b', 'agent-board', str(self.shared / 'notes.git'), str(here))
+            self.git(self.work, 'clone', '-q', '-b', 'agent-board', str(self.shared / ('%s.git' % board)), str(here))
         self.git(here, 'pull', '-q', '--ff-only')
         change(here)
         self.git(here, 'add', '-A')

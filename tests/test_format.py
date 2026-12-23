@@ -47,11 +47,11 @@ First the frame.
 TITLE = 'Paint the door of the shop in a colour that can be seen from the other side of the street'
 
 
-def put(three, name, text, author='notes/person'):
+def put(three, name, text, author='notes/person', board='notes'):
     def change(folder):
         (folder / c.TASKS).mkdir(parents=True, exist_ok=True)
         (folder / c.TASKS / name).write_text(text, encoding='utf-8')
-    three.by_hand(author, change)
+    three.by_hand(author, change, board)
 
 
 def test_a_task_that_a_person_made_with_backlog_md_is_taken_and_kept_as_it_is(three):

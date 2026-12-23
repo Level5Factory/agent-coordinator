@@ -11,10 +11,10 @@ import coordinator as c
 def test_two_commands_at_once_keep_what_the_other_noted(three, monkeypatch):
     monkeypatch.setenv('HOME', three.env['HOME'])
     one, two = c.Here(str(three.shop)), c.Here(str(three.shop))
-    one.remember(work='task-1')
+    one.remember(work='board task-1')
     two.remember(looked='today')
     now = c.Here(str(three.shop)).memory
-    assert now['work'] == 'task-1' and now['looked'] == 'today' and now['agent']
+    assert now['work'] == 'board task-1' and now['looked'] == 'today' and now['agent']
 
 
 def test_two_commands_at_once_keep_both_new_boards(three, monkeypatch):
@@ -35,11 +35,11 @@ def test_one_command_waits_while_another_notes_something(three, monkeypatch):
     lock = pathlib.Path(here.own, c.MEMORY + '.lock')
     monkeypatch.setattr(c.time, 'sleep', lambda s: waits.append(s) or len(waits) < 3 or lock.unlink(missing_ok=True))
     lock.touch()
-    assert here.remember(work='task-1') and len(waits) == 3 and not lock.exists()
+    assert here.remember(work='board task-1') and len(waits) == 3 and not lock.exists()
     monkeypatch.setattr(c.time, 'sleep', waits.append)  # whoever made it was stopped, and never takes it away
     lock.touch()
-    assert here.remember(work='task-2') and not lock.exists()
-    assert c.Here(str(three.shop)).memory['work'] == 'task-2'
+    assert here.remember(work='board task-2') and not lock.exists()
+    assert c.Here(str(three.shop)).memory['work'] == 'board task-2'
 
 
 def test_two_first_commands_at_once_are_one_agent(three, monkeypatch):
@@ -105,6 +105,24 @@ def test_a_repository_that_gives_no_answer_is_named_and_asked_again(world):
     assert 'other.git (branch agent-board) cannot be read' in said and 'No answer' not in said
 
 
+def test_a_board_that_may_not_be_changed_does_not_hide_the_others(world):
+    for name in ('notes', 'other'):
+        world.run(world.project(name), 'init', '--only-for', 'local/*')
+    shop, hook = world.project('shop'), world.shared / 'notes.git' / 'hooks' / 'pre-receive'
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_bytes(b'#!/bin/sh\necho "Only its owner may do that"\nexit 1\n')
+    hook.chmod(0o755)
+    world.run(world.work / 'other', '--board', 'other', 'tell', 'all', 'Hello', code=1)  # it is alone there
+    for _ in range(2):
+        said = world.run(shop, 'inbox', code=1)
+        assert 'notes.git (branch agent-board) cannot be changed' in said and 'Your project is not on it yet' in said
+        assert 'You hold no work here' in said and 'shop' in world.git(world.shared / 'other.git', 'ls-tree', '-r', '--name-only', 'agent-board')
+    world.run(world.work / 'other', '--board', 'other', 'tell', 'shop', 'Hello')
+    assert 'Hello' in world.run(shop, 'inbox', '--quiet', code=1)
+    said = world.run(shop, 'project', '--about', 'Sells hats', code=1)
+    assert 'cannot be changed' in said and 'about: "Sells hats"' in said
+
+
 def test_a_repository_that_cannot_be_opened_is_named_too(three):
     lab = three.project('lab')
     (three.web / '.git' / 'HEAD').rename(three.web / 'HEAD')
@@ -115,7 +133,7 @@ def test_a_repository_that_cannot_be_opened_is_named_too(three):
 
 
 @pytest.mark.parametrize('text', [
-    '', 'agent: abc\n  - told\n', 'agent: abc\nmy notes\n', 'told: ["/srv/notes.git"]\n', 'told: [{a: b}]\n', 'used-by: ["local/notes#agent-board"]\n', 'agent: [a, b]\n', '\udcff', None])
+    '', 'agent: abc\n  - told\n', 'agent: abc\nmy notes\n', 'told: ["/srv/notes.git"]\n', 'told: [{a: b}]\n', 'used-by: ["local/notes#agent-board"]\n', 'agent: [a, b]\n', 'work: task-1\n', '\udcff', None])
 def test_nothing_goes_on_if_it_is_not_known_what_was_agreed_to(three, text):
     path = three.shop / '.git' / c.MEMORY
     path.unlink()

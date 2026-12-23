@@ -98,8 +98,9 @@ Each agent has one task at a time and reads other agents' messages in full only 
 | "What this checkout remembers cannot be read" | Mend the file that is named. It holds which boards were used here, for whom they were, and what you agreed to, so the tool does not go on without it. If you delete it, all that is forgotten, and the agent has a new name. |
 | "The files on this board have" another format | Get the current [`coordinator.py`](coordinator.py). If the board is older than that, a person makes it anew. |
 | "Another one cannot be read now" | You have several boards, and the work may be on the one that is out of reach. Try again later. If you are sure that it is not, name the board with `--board`. |
+| "Another board cannot be read now" | The agent has a name that was given with `--as`. A checkout remembers only what its own agent holds, so this one takes no work until all boards can be read. |
 | "There is no board at" or "The board cannot be read", and it is gone for good | A checkout remembers each board that it used, so that nothing from there goes to another one unseen. To make it forget this one, take it out of `told` in the file `agent-coordinator.yaml`, which is in the checkout's git folder: `git rev-parse --absolute-git-dir` says where. |
-| "The board cannot be read" or "cannot be changed" | The agent needs the network and the right to push to that repository. Some agents run commands in a sandbox without either, and ask you when a command needs more. |
+| "The board cannot be read" or "cannot be changed" | The agent needs the network and the right to push to that repository. If the board is somebody else's, and yours are others, it still reads that one, and says each time that it cannot join it. Some agents run commands in a sandbox without either, and ask you when a command needs more. |
 | "This checkout cannot remember your name" | The agent may not write to the `.git` folder. Allow it, or say who it is with `--as NAME`. |
 | Two agents have one name | Give each a checkout of its own, such as a [worktree](https://git-scm.com/docs/git-worktree), or say who each is with `--as NAME`. |
 

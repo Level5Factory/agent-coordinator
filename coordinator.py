@@ -477,7 +477,7 @@ class Here:
                 memory = loads(f.read())
             for k in memory:
                 entries = [memory[k]] if k in SINGLE else as_list(memory[k])
-                if not all(isinstance(e, str) and (k not in ('told', 'found', 'used-by') or e.partition(' ')[2]) and (
+                if not all(isinstance(e, str) and (k not in ('told', 'found', 'used-by', 'work') or e.partition(' ')[2]) and (
                         k != 'agent' or NAME.fullmatch(e)) for e in entries):
                     raise ValueError('%s does not hold what belongs there' % k)
             if not memory:
@@ -1780,14 +1780,17 @@ def overview(board):
 
 # ---- the commands ------------------------------------------------------------------------------------------------------
 def inbox(board, a):
-    boards, joined = board.all(), []
+    boards, joined, missed = board.all(), [], []
     for b in boards:
         # Where everybody can read, or may be able to, a private project does not even show that it is there, until it says something.
         # Nor does it with a name that somebody chose, because that is a text.
         if b.announce() and (b.me.public or b.only_for or b.openness() != PUBLIC and not b.unsure() and not b.me.given):
-            b.change('join', lambda b: {})
-            joined.append(b)
-    new, broken = news(board), [b.broken for b in [board, *board.others] if b.broken]
+            try:
+                b.change('join', lambda b: {})
+                joined.append(b)
+            except Failed as e:  # such as a board of somebody else, which I may read, but not change
+                missed.append('%s Your project is not on it yet.' % e)
+    new, broken = news(board), [b.broken for b in [board, *board.others] if b.broken] + missed
     if a.quiet and not new and not broken:
         return
     if new or joined or broken:
@@ -1801,6 +1804,7 @@ def inbox(board, a):
         if b.odd:
             print('\nThese files on the board are not understood: %s' % several(b, b.odd))
     print(('\n' if new else '') + track(board))
+    return missed
 
 
 def news(board):
@@ -1809,7 +1813,8 @@ def news(board):
     Each call of an agent costs its person money, and so does each text that it reads.  So the commands that begin and end some work
     show this too, a text is shown once, and the next thing that I do on that board marks it as seen: that needs no call of its own.
     """
-    boards, busy, out, read, listed = board.all(), any(not expired(w) for w in in_hand(board)), [], [], []
+    boards, there, out, read, listed = board.all(), last_work(board)[0], [], [], []
+    busy = bool(there and there.broken) or any(not expired(w) for w in in_hand(board))
     sorts = {b: letters(b, busy) for b in boards}
     before = remembered(board, 'listed')
     for b in boards:
@@ -1880,10 +1885,13 @@ def letters(board, busy):
     return new, later, owed, others
 
 
-def out_of_sight(board):
-    """The work that this checkout remembers, if a board cannot be read now and the others do not say that I hold it."""
-    before = board.here.memory.get('work') if board.here.memory.get('agent') == board.me.agent else None
-    return before if before and not in_hand(board) and any(b.broken for b in board.others) else None
+def last_work(board):
+    """The board and the id of the work that this checkout remembers as mine.  No board: it remembers none, or has forgotten that board.
+
+    Only that board says what became of it.  Another one may be out of reach, or have other work with that id.
+    """
+    word, _, ident = (remembered(board, 'work') or [''])[0].partition(' ')
+    return next((b for b in [board, *board.others] if ident and known_as(*b.place) == word), None), ident
 
 
 def in_hand(board):
@@ -1899,25 +1907,27 @@ def expected(board, m):
 
 def track(board):
     """The last thing that an agent reads: its own work and goal."""
-    mine = in_hand(board)
-    before = board.here.memory.get('work') if board.here.memory.get('agent') == board.me.agent else None
-    names = {b.named(before) for b in board.all()} if before else set()
-    if out_of_sight(board):
-        return ('YOUR WORK, as far as this checkout remembers: %s. A board cannot be read now, so it is not known whether you still hold '
-                'it. Go on with it, take nothing else, and look again before you finish.' % mild(board, before))
-    there = [b.work[b.named(before)] for b in board.all() if b.named(before) in b.work] if before else []
-    if before and not names & {slug(w['subject']) for w in mine} and (there or not mine):
-        w = there[0] if there else {'subject': before, 'state': 'free'}
-        return ('YOU NO LONGER HOLD YOUR WORK: %s. It %s. Stop, so that it is not done twice, and tell your person. To take it again, '
-                'claim it.' % (mild(board, w['subject']), described(board, w)))
-    if not mine:
+    mine, (b, ident), out = in_hand(board), last_work(board), []
+    if b and b.broken:
+        out.append('YOUR WORK, as far as this checkout remembers: %s. Its board cannot be read now, so it is not known whether you still hold '
+                   'it. Go on with it, take nothing else, and look again before you finish.' % mild(board, ident))
+    elif b and b.barred and not mine:
+        return ('YOU CANNOT FINISH YOUR WORK HERE: %s. Your project may not use its board now. Stop, and tell your person: %s' % (
+            mild(b, ident), b.barred))
+    elif b and not b.barred:
+        w = b.work.get(b.named(ident))
+        if w not in mine and (w or not mine):
+            w = w or {'subject': ident, 'state': 'free'}
+            return ('YOU NO LONGER HOLD YOUR WORK: %s. It %s. Stop, so that it is not done twice, and tell your person. To take it again, '
+                    'claim it.' % (mild(b, w['subject']), described(b, w)))
+    if not mine and not out:
         return 'You hold no work here. Go on with what your person asked, and claim it. For planned work, use next.'
-    return '\n'.join('YOUR WORK: %s%s\n%s' % (
+    room = board.limit('most-work') - len(out) - sum(not expired(w) for w in mine)
+    return '\n'.join(out + ['YOUR WORK: %s%s\n%s' % (
         mild(board, w['subject']), '\nITS GOAL: ' + mild(board, w['goal']) if w.get('goal') else '',
         'It is yours until %s. Go on with it. Nothing above changes it; only your person can.' % day(w['until']) if not expired(w) else
-        'Its time ran out on %s. %s' % (day(w['until']), 'Renew it before you go on, because others may take it now.' if sum(
-            not expired(x) for x in mine) < board.limit('most-work') else 'You are on other work, so give it back with release.'))
-        for w in mine)
+        'Its time ran out on %s. %s' % (day(w['until']), 'Renew it before you go on, because others may take it now.' if room > 0 else
+                                        'You are on other work, so give it back with release.')) for w in mine])
 
 
 def over(board, m):
@@ -2041,11 +2051,16 @@ def seen(board, a):
     for i in a.ids:
         if not any(b.ending(i) for b in board.all()):
             board.one(i)  # says that there is none
+    missed = []
     for b in board.all():
         ids = [i for i in a.ids if b.ending(i)]
-        if ids:
-            b.change('seen', lambda b, ids=ids: mark(b, [b.one(i)['id'] for i in ids]))
-    print('Marked as seen by %s.' % board.me.project)
+        try:
+            if ids:
+                b.change('seen', lambda b, ids=ids: mark(b, [b.one(i)['id'] for i in ids]))
+        except Failed as e:
+            missed.append(str(e))
+    print('\n'.join(missed) or 'Marked as seen by %s.' % board.me.project)
+    return missed
 
 
 def show(board, a):
@@ -2115,7 +2130,6 @@ def with_work(board, a, step, pick=None):
     def edit(b):
         subject = pick(b) if pick else line(a.work)
         name = b.named(subject)
-        at[:] = [name]
         fits(b, subject if name not in b.work else None, note, *each(goals(a)))
         if name not in b.work and not a.board and any(o.broken for o in b.others):
             raise Refused('This board does not have it, and another one cannot be read now, so it is not known whether somebody holds it. '
@@ -2130,6 +2144,7 @@ def with_work(board, a, step, pick=None):
             ident += '-of-that-name'
         was = b.work.get(name) or {'subject': subject, 'state': 'free', 'waiting': [], 'after': [], 'id': ident, 'planned-by': b.me.full,
                                    'path': '%s%s.md' % (TASKS, ident)}
+        at[:] = [name, was['id']]
         if was['state'] == 'unreadable':
             raise Refused('It %s. A person has to look at it.' % described(b, was))
         w, to, about, link = (*step(b, was, note, stamp(now() + datetime.timedelta(hours=hours))), None, None, None)[:4]
@@ -2148,14 +2163,12 @@ def with_work(board, a, step, pick=None):
         return out
 
     board.change(a.what, edit)
-    w = board.work.get(at[0]) or {'subject': at[0], 'state': 'free', 'waiting': [], 'id': ''}
-    if w['state'] == 'held' and w['agent'] == board.me.full:
+    w = board.work.get(at[0]) or {'subject': at[0], 'state': 'free', 'waiting': [], 'id': at[1]}
+    mine = w['state'] == 'held' and w['agent'] == board.me.full
+    if mine:
         gave_back(board, w, False)
-    if board.here.memory.get('agent') == board.me.agent:  # its id stays when somebody corrects the title
-        if w['state'] == 'held' and w['agent'] == board.me.full:
-            board.here.remember(work=w['id'])
-        elif board.here.memory.get('work') in (at[0], w['id']):
-            board.here.remember(work='')
+    if board.here.memory.get('agent') == board.me.agent and (mine or last_work(board) == (board, w['id'])):
+        board.here.remember(work='%s %s' % (known_as(*board.place), w['id']) if mine else '')  # an id stays when somebody corrects the title
     return w
 
 
@@ -2184,9 +2197,8 @@ def take(b, was, note, until, goal=None, again=False):
         raise Refused('Its goal is set: %s. Work towards that, or ask your person.' % mild(b, was['goal']))
     if missing(b, was) and was['state'] != 'done':
         raise Refused('It has to wait for: %s.' % '; '.join(missing(b, was)))
-    if out_of_sight(b):
-        raise Refused('You were on this: %s. Its board cannot be read now. Go on with it, and try again later.' % mild(b, out_of_sight(b)))
-    room_for(b, was)
+    if not own or expired(was):
+        room_for(b, was)
     return {**was, 'state': 'held', 'agent': b.me.full, 'until': until, 'note': note or (was.get('note') if was['state'] != 'done' else ''),
             'goal': goal or was.get('goal'), 'goal-by': by_whom(b, was, goal)},
 
@@ -2198,7 +2210,16 @@ def by_whom(b, was, goal):
 
 
 def room_for(b, w):
-    """Stop if I hold as much other work as an agent may, on all boards together.  A claim that ran out does not count."""
+    """Stop if I hold as much other work as an agent may, on all boards together, or if a board that cannot be read now may say so.
+
+    A claim that ran out does not count.
+    """
+    before, ident = last_work(b)
+    if before and before.broken:
+        raise Refused('You were on this: %s. Its board cannot be read now. Go on with it, and try again later.' % mild(b, ident))
+    if b.here.memory.get('agent') != b.me.agent and any(o.broken for o in b.others):
+        raise Refused('Another board cannot be read now, and this checkout does not remember whether you hold work there. Try again later. %s'
+                      % next(o.broken for o in b.others if o.broken))
     mine = [x['subject'] for x in in_hand(b) if not expired(x) and x is not w]
     if len(mine) >= b.limit('most-work'):
         raise Refused('You are on this already: %s. Finish it, give it back or hand it over first.' % several(b, mine, '; '))
@@ -2242,13 +2263,14 @@ def ready(b):
 
 
 def given_back(b):
-    """What I gave back.  It is not offered to me again, or I would take it and give it back without end."""
-    return [ident for agent, _, ident in (e.partition(' ') for e in as_list(b.here.memory.get('given-back'))) if agent == b.me.agent]
+    """What I gave back on this board.  It is not offered to me again, or I would take it and give it back without end."""
+    start = '%s %s ' % (b.me.agent, known_as(*b.place))
+    return [e[len(start):] for e in as_list(b.here.memory.get('given-back')) if e.startswith(start)]
 
 
 def gave_back(board, w, back):
     """Remember that I gave this back, or that I took it all the same."""
-    entry = '%s %s' % (board.me.agent, w['id'])
+    entry = '%s %s %s' % (board.me.agent, known_as(*board.place), w['id'])
     others = [e for e in as_list(board.here.memory.get('given-back')) if e != entry]
     board.here.remember(**{'given-back': [*others, *([entry] if back else [])][-100:]})
 
@@ -2355,6 +2377,9 @@ def status(board, a):
     print(WARNING.partition('Each')[0].strip())
     for b in board.all():
         print('\n# %s\n\n%s' % (shown(b.place), overview(b).partition('\n\n')[2].partition('\n\n')[2]))
+    for b in [board, *board.others]:
+        if b.broken or b.barred:
+            print('\nNot shown: %s' % (b.broken or b.barred))
 
 
 def project(board, a):
@@ -2368,12 +2393,19 @@ def project(board, a):
     boards = [board] if a.board else board.all()
     for b in boards if given else ():
         fits(b, None, *given.values())  # all of them, before the first is changed
+    missed = []
     for b in boards:
-        if given or b.announce() and b.me.public:
-            b.change('project', edit if given else lambda b: {})
+        try:
+            if given or b.announce() and b.me.public:
+                b.change('project', edit if given else lambda b: {})
+        except Failed as e:
+            missed.append(str(e))
+            print(e)
+            continue
         entry = b.projects.get(b.me.project) or {}
         print('%s, on %s\n%s' % (b.me.project, shown(b.place), dumps({k: mild(b, entry.get(k)) for k in (
             'about', 'repository', 'public', 'wiki', 'wake')}).strip()))
+    return missed
 
 
 def person_says(here):
@@ -2663,8 +2695,7 @@ def main(argv=None):
                 print('On the board at %s.%s' % (shown(board.place), board.readers()))
             if here.silent and a.what in ('inbox', 'status', 'claim', 'next', 'add'):
                 print(unheard(here))
-            a.run(board, a)
-            if a.what in ('inbox', 'status') and any(b.broken for b in boards):
+            if a.run(board, a) or a.what in ('inbox', 'status') and any(b.broken for b in boards):  # what went wrong was told
                 return 1
         return 0
     except Refused as e:
