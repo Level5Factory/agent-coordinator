@@ -178,14 +178,14 @@ def test_a_person_is_shown_all_of_what_was_stopped(mixed):
 
 
 @pytest.fixture
-def vault(tmp_path, monkeypatch):
+def vault(tmp_path):
     """A folder of a private repository, and a function that says what of it is in a text."""
     folder = tmp_path / 'vault'
     folder.mkdir()
     c.git('init', '-q', folder=str(folder))
     board, here = c.Board.__new__(c.Board), c.Here.__new__(c.Here)
     board.address, board.projects, here.top, here.public = '/srv/notes', {}, None, lambda addresses: dict.fromkeys(addresses)
-    monkeypatch.setattr(c, 'around', lambda here: ({'https://git.example.com/acme/vault': [str(folder)]}, []))
+    here.near = {'https://git.example.com/acme/vault': [str(folder)]}, []
     return folder, lambda text: [why for _, why in c.private_in(here, board, [text])]
 
 
@@ -327,7 +327,7 @@ def test_a_folder_that_cannot_be_looked_into_hides_no_other(mixed, monkeypatch):
         monkeypatch.setattr(c, 'listed', lambda folder, problem=problem: ([], problem))
         assert [why for _, why in c.around(here)[1]] == [problem.strerror] * 2
         with pytest.raises(c.Failed, match='cannot be opened: ' + problem.strerror):
-            c.private_in(here, types.SimpleNamespace(address='', projects={}), ['Hello'])
+            c.private_in(c.Here(str(mixed.web)), types.SimpleNamespace(address='', projects={}), ['Hello'])
 
 
 SILENT = {'PUBLIC': '', 'PRIVATE': ''}  # a host that answers nobody, such as one that was asked too often
@@ -386,20 +386,20 @@ def test_the_check_of_the_history_looks_for_a_plain_name_only_where_it_can_tell(
     assert 'no breach' in mixed.run(mixed.vault, tool='guard_rails')
 
 
-def test_a_repository_is_private_unless_its_host_or_the_board_says_otherwise(tmp_path, monkeypatch):
+def test_a_repository_is_private_unless_its_host_or_the_board_says_otherwise(tmp_path):
     board = c.Board.__new__(c.Board)
     board.address, board.projects = 'https://example.com/acme/notes', {
         'shop': {'repository': 'github.com/acme/shop', 'public': 'yes'}, 'vault': {'repository': 'github.com/acme/vault'}}
     here = c.Here.__new__(c.Here)
     here.public = lambda addresses: {a: True if a.endswith('/web') else None for a in addresses}
-    monkeypatch.setattr(c, 'around', lambda here: ({'https://github.com/acme/web': [str(tmp_path)]}, []))
+    here.near = {'https://github.com/acme/web': [str(tmp_path)]}, []
     fine = ['See https://github.com/acme/shop/pull/2', 'See acme/web#3 and Acme/Shop', 'Either/or, src/acme/x.py and acme.org/vault',
             'https://raw.githubusercontent.com/acme/shop/main/README.md', 'As https://api.github.com/repos/acme/web/issues says']
     stopped = ['See https://github.com/acme/vault/pull/2', 'See https://github.com/other/thing', 'As in acme/plans#7',
                'Clone ACME/plans-2.', 'https://gitlab.com/acme/tools/vault/-/issues/1', 'https://raw.githubusercontent.com/acme/vault/main/x',
                'git@gitlab.com:acme/vault', 'https://codeload.github.com/acme/vault/zip']
     assert set(t for t, _ in c.private_in(here, board, fine + stopped)) == set(stopped)
-    monkeypatch.setattr(c, 'around', lambda here: ({}, [('/work/vault', 'it belongs to another user')]))
+    here.near = {}, [('/work/vault', 'it belongs to another user')]
     with pytest.raises(c.Failed, match='/work/vault cannot be opened: it belongs to another user'):
         c.private_in(here, board, ['Hello'])
 

@@ -6,6 +6,7 @@ import types
 import pytest
 
 import coordinator as c
+import guard_rails
 
 
 def test_two_commands_at_once_keep_what_the_other_noted(three, monkeypatch):
@@ -103,6 +104,21 @@ def test_a_repository_that_gives_no_answer_is_named_and_asked_again(world):
     world.git(world.work / 'other', 'update-ref', 'refs/remotes/origin/agent-board', 'HEAD')  # the clone knows that there is one
     said = world.run(late, 'claim', 'Paint the gate', '--goal', 'It is blue', code=1)
     assert 'other.git (branch agent-board) cannot be read' in said and 'No answer' not in said
+
+
+def test_a_board_is_reached_with_the_settings_of_the_checkout_alone(three, tmp_path, monkeypatch):
+    three.git(three.shop, 'config', 'url.%s/.insteadOf' % three.shared.as_posix(), 'desk:')
+    here, place = c.Here(str(three.shop)), ('desk:notes.git', c.BRANCH)
+    board = c.Board(place, str(tmp_path / 'one'), c.identity(here, 'shop/ann'), here)
+    board.look()
+    assert not board.broken and board.projects
+    assert board.push('try', {'backlog/tasks/task-a.md': c.page({'id': 'task-a', 'title': 'A', 'status': 'To Do'})})
+    assert 'backlog/tasks/task-a.md' in three.files()
+    assert [author for _, author, *_ in guard_rails.steps(here, place, str(tmp_path / 'two'))][-1] == 'shop/ann'
+    monkeypatch.setenv('GIT_CONFIG_COUNT', '1')
+    monkeypatch.setenv('GIT_CONFIG_KEY_0', 'url.nowhere/.insteadOf')
+    monkeypatch.setenv('GIT_CONFIG_VALUE_0', 'other:')
+    assert c.Here(str(three.shop)).login['GIT_CONFIG_COUNT'] == '2'
 
 
 def test_a_board_that_may_not_be_changed_does_not_hide_the_others(world):

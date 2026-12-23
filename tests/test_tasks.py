@@ -94,6 +94,13 @@ def test_work_does_not_wait_for_what_backlog_md_cleared_away(three):
     put(three, TWO, SIGN)
     three.by_hand('notes/person', lambda f: ((f / c.COMPLETED).mkdir(), (f / c.COMPLETED / ONE).write_text(THEIRS)))
     three.run(three.shop, 'next')
+    three.run(three.web, 'add', 'Sweep the floor', '--goal', 'It is clean')  # the tool gives its files a name without a space
+    three.run(three.web, 'add', 'Open the shop', '--goal', 'It is open', '--after', 'Sweep the floor')
+    three.run(three.web, 'claim', 'Sweep the floor')
+    three.run(three.web, 'done', 'Sweep the floor', '--note', 'A photo')
+    three.by_hand('notes/person', lambda f: (f / c.TASKS / 'task-sweep-the-floor.md').rename(f / c.COMPLETED / 'task-sweep-the-floor.md'))
+    assert 'YOUR WORK: Open the shop' in three.run(three.web, 'next')
+    assert 'in-order' not in three.run(three.notes, tool='guard_rails.py', code=3)  # a person put the first one there by hand
 
 
 def test_tasks_that_wait_for_each_other_end_in_no_circle(three):

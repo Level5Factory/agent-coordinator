@@ -190,6 +190,7 @@ def line(text):
 
 LOCAL = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_OBJECT_DIRECTORY',
          'GIT_ALTERNATE_OBJECT_DIRECTORIES')  # what a hook of git gets, which is about another repository than the board's
+REACH = r'^(core\.(askpass|gitproxy|sshcommand)|(credential|http|protocol|ssh|url)\.)'  # git's settings that say how to reach a host
 # A fetch may start git's upkeep, which newer versions leave running.  It would write into a folder that is being removed.
 NO_UPKEEP = ('-c', 'maintenance.auto=false', '-c', 'gc.auto=0')
 
@@ -468,6 +469,22 @@ class Here:
     @functools.cached_property
     def memory(self):
         return self.recall() if self.own else {}
+
+    @functools.cached_property
+    def near(self):
+        """What `around` says.  To look into every folder nearby takes a while where there are many, so each command does it once."""
+        return around(self)
+
+    @functools.cached_property
+    def login(self):
+        """The settings of this checkout that say how to reach a host, such as with which key, for git in the folder of a board."""
+        rows = git('config', '--local', '--includes', '-z', '--get-regexp', REACH, folder=self.top, check=False).stdout if self.top else b''
+        there = int(os.environ.get('GIT_CONFIG_COUNT') or 0)
+        out = {}
+        for n, row in enumerate(filter(None, os.fsdecode(rows).split('\0')), there):
+            key, given, value = row.partition('\n')
+            out.update({'GIT_CONFIG_KEY_%d' % n: key, 'GIT_CONFIG_VALUE_%d' % n: value if given else 'true', 'GIT_CONFIG_COUNT': str(n + 1)})
+        return out
 
     def recall(self):
         """What this checkout remembers.  If that cannot be read, everything stops: nobody knows which boards it used, and who agreed to them."""
@@ -751,7 +768,7 @@ def places(here, named=None):
     told, found = (places_in(memory.get(k)) for k in ('told', 'found'))
     silent, usual = as_list(memory.get('silent')), [place_of(b) for b in [os.environ.get('COORDINATOR_BOARD')] if b]
     if memory.get('looked') != stamp(now())[:10] or not found + told + usual:
-        near, shut = around(here)
+        near, shut = here.near
         answers = asked(near, 30)
         found = [(a, BRANCH) for a in near if answers[a] == 0 or answers[a] != 2 and git(
             'for-each-ref', 'refs/remotes/*/' + BRANCH, folder=near[a][0], check=False).stdout.strip()] + [
@@ -836,7 +853,7 @@ def private_in(here, board, texts, own=None):
     for t in texts:
         for run in in_a_row(t, RUN):
             runs.setdefault(run, set()).add(t)
-    heads, (near, shut), plain = {r[0] for r in runs}, around(here), {
+    heads, (near, shut), plain = {r[0] for r in runs}, here.near, {
         t: '\n'.join((bare(u), ' '.join(bare(u).split()), unicodedata.normalize('NFKC', bare(u)))) for t in texts for u in [
             unicodedata.normalize('NFC', t)]}
     if shut:
@@ -1138,7 +1155,7 @@ class Board:
 
     def fetch(self):
         r = self.git('fetch', '-q', '--depth', '1', '--no-tags', '--', self.address, '+refs/heads/%s:refs/heads/board' % self.branch,
-                     check=False, seconds=WAIT)
+                     check=False, seconds=WAIT, env=self.here.login)
         if r.returncode != 0:
             if b"couldn't find remote ref" in r.stderr:
                 raise NoBoard('There is no board at %s. Make one with init. If there was one, tell your person first: %s' % (
@@ -1310,7 +1327,7 @@ class Board:
                        stdin=('%s: %s\n' % (self.me.full, what)).encode()).stdout.decode().strip()
         ref = 'refs/heads/' + self.branch
         r = self.git('push', '--porcelain', '--force-with-lease=%s:%s' % (ref, self.tip or ''), '--', self.address,
-                     '%s:%s' % (sha, ref), check=False, seconds=WAIT)
+                     '%s:%s' % (sha, ref), check=False, seconds=WAIT, env=self.here.login)
         if r.returncode == 0:
             return True
         if RACE.search((r.stdout + r.stderr).decode('utf-8', 'replace')):
@@ -2179,7 +2196,7 @@ def held(b, was):
 
 def missing(b, w):
     """The work that has to be done before this.  What is not on the board is not known to be done, unless Backlog.md moved it."""
-    moved = {p[len(COMPLETED):].partition(' ')[0].lower() for p in b.files if p.startswith(COMPLETED)}
+    moved = {re.sub(r'\.md$', '', p[len(COMPLETED):]).partition(' ')[0].lower() for p in b.files if p.startswith(COMPLETED)}
     return [mild(b, b.work[n]['subject']) if n in b.work else '%s, which is not on the board' % mild(b, n) for n in w['after']
             if (b.work[n]['state'] != 'done' if n in b.work else n.lower() not in moved)]
 

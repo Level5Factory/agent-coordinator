@@ -305,14 +305,14 @@ def outside(here, place, start, history, others, rules):
     return out
 
 
-def steps(place, folder):
+def steps(here, place, folder):
     """Each commit of the board: (commit, author, when, {path: its new text, or None}, what is wrong with the commit itself)."""
     def git(*args, **more):
         return c.git(*args, folder=folder, **more).stdout
 
     c.git('init', '-q', '--bare', folder)
     try:
-        git('fetch', '-q', '--no-tags', '--', place[0], '+refs/heads/%s:refs/heads/board' % place[1])
+        git('fetch', '-q', '--no-tags', '--', place[0], '+refs/heads/%s:refs/heads/board' % place[1], env=here.login)
     except c.Failed as e:
         raise c.Failed('The board at %s cannot be read: %s' % (c.shown(place), e))
     log = git('log', '--first-parent', '--reverse', '--format=%H%x09%T%x09%P%x09%at%x09%an', 'board').decode('utf-8', 'replace')
@@ -366,7 +366,7 @@ def main(argv=None):
             for b in boards:
                 b.look()
                 try:
-                    whole.update({} if b.broken else {b.place: list(steps(b.place, b.folder + '-steps'))})
+                    whole.update({} if b.broken else {b.place: list(steps(here, b.place, b.folder + '-steps'))})
                 except c.Failed as e:
                     b.broken = str(e)
                 b.first = functools.partial(first_there, whole.get(b.place, []))
@@ -376,10 +376,12 @@ def main(argv=None):
                 found, problems, history, rules, older, start = [], [], [], None, 0, {}
                 others = [b for b in boards if b.place != place]
                 try:
-                    history = whole.get(place) or list(steps(place, os.path.join(folder, 'steps')))
+                    history = whole.get(place) or list(steps(here, place, os.path.join(folder, 'steps')))
                     cut = max(0, len(history) - a.last) if a.last else 0
                     for step in history[:cut]:
                         start = put(start, step[3])
+                        if 'board.yaml' in step[3] and usable(start):
+                            rules = start['board.yaml']
                     history = history[cut:]
                     for commit, author, at, before, after, odd in with_files(history, start):
                         # While board.yaml cannot be used, the steps are checked by the one before.  Who broke it is told once.
@@ -395,6 +397,8 @@ def main(argv=None):
                     problems += ['Not compared with another board: %s' % b.broken for b in others if b.broken]
                     if rules:
                         found += outside(here, place, start, history[older:], [b for b in others if not b.broken], rules)
+                    else:
+                        problems.append('No step was checked, because this coordinator.py cannot use any board.yaml that was there.')
                 except c.Failed as e:  # what was found until now is told all the same, and the other boards are checked
                     problems.append(str(e))
                 total, missed = total + len(found), missed + len(problems)

@@ -469,6 +469,10 @@ def test_nobody_can_switch_the_check_off(three, rules):
     three.by_hand('web/ann', lambda f: message(f, 'shop/ann', 'web', 'Hello', 'It is me.'))
     said = three.run(three.notes, tool='guard_rails.py', code=3)
     assert said.count('fixed-limits') == 1 and 'own-name: web/ann sent message' in said and '2 breaches' in said
+    said = three.run(three.notes, '--last', '2', tool='guard_rails.py', code=3)
+    assert said.count('fixed-limits') == 1 and 'own-name: web/ann sent message' in said and '2 steps checked, 2 breaches' in said
+    said = three.run(three.notes, '--last', '1', tool='guard_rails.py', code=3)
+    assert 'own-name: web/ann sent message' in said and '1 steps checked, 1 breaches' in said
     three.by_hand('notes/person', lambda f: (f / 'board.yaml').write_bytes(good.replace('\n', '\r\n').encode()))  # as Windows writes it
     said = three.run(three.notes, tool='guard_rails.py', code=3)
     assert 'own-name: web/ann sent message' in said and '2 breaches' in said
@@ -483,6 +487,9 @@ def test_steps_in_an_older_format_are_counted_and_not_checked(three):
     three.git(old, 'checkout', '-qb', 'agent-board')
     three.git(old, 'add', '-A')
     three.git(old, 'commit', '-qm', 'old')
+    three.git(old, 'push', '-q', 'origin', 'agent-board')
+    said = three.run(old, '--board', 'old', tool='guard_rails.py', code=1)
+    assert '0 steps checked, no breach. 2 steps before them' in said and 'Error: No step was checked' in said
     (old / 'work' / 'paint.yaml').unlink()
     (old / 'README.md').unlink()
     (old / 'board.yaml').write_text(good)
