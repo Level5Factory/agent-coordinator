@@ -81,7 +81,7 @@ def test_a_repository_that_cannot_be_opened_is_named_too(three):
     lab = three.project('lab')
     (three.web / '.git' / 'HEAD').rename(three.web / 'HEAD')
     for _ in range(2):
-        assert 'No answer from %s.' % three.web in three.run(lab, 'inbox')
+        assert 'No answer from %s.' % three.web.as_posix() in three.run(lab, 'inbox').replace('\\', '/')
     (three.web / 'HEAD').rename(three.web / '.git' / 'HEAD')
     assert 'No answer' not in three.run(lab, 'inbox')
 
