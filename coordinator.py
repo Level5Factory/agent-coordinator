@@ -42,6 +42,7 @@ Needs Python 3.9 or later and git.  Guide: https://github.com/Level5Factory/agen
 """
 import argparse
 import concurrent.futures
+import contextlib
 import datetime
 import difflib
 import errno
@@ -77,6 +78,7 @@ COMPLETED, ARCHIVED = 'backlog/completed/', 'backlog/archive/tasks/'  # where Ba
 SETTINGS = ('board.yaml', 'backlog/config.yml', 'index.md', 'manifest.ai-xf.yaml')  # made with the board, and changed only by a person
 TASKS, MESSAGES, PROJECTS = 'backlog/tasks/', 'backlog/docs/messages/', 'backlog/docs/projects/'  # where Backlog.md looks for them
 MEMORY = 'agent-coordinator.yaml'  # in the checkout's git folder: this agent's name, and the board that was found
+SINGLE = ('agent', 'work', 'looked', 'asked', 'person-says')  # what is one text there, and no list
 AT_ONCE = 12                       # so many are asked over the network at the same time
 PATIENCE = 100                     # seconds in which a change is tried again while others are faster
 WAIT = 100                         # seconds until a board counts as out of reach
@@ -431,6 +433,23 @@ def patiently(step, *args, **more):
     return step(*args, **more)
 
 
+@contextlib.contextmanager
+def alone(path):
+    """Keep other commands away from a file while this one reads and writes it, which takes a moment."""
+    lock = path + '.lock'
+    for _ in range(40):
+        try:
+            patiently(open, lock, 'x').close()
+            break
+        except FileExistsError:  # after two seconds, whoever made it was stopped in between
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            patiently(os.remove, lock)
+
+
 # ---- where am I, and who -----------------------------------------------------------------------------------------------
 class Here:
     """The checkout this runs in, if any, and what it remembers."""
@@ -457,7 +476,7 @@ class Here:
             with patiently(open, path, encoding='utf-8') as f:
                 memory = loads(f.read())
             for k in memory:
-                entries = [memory[k]] if k in ('agent', 'work', 'looked', 'asked', 'person-says') else as_list(memory[k])
+                entries = [memory[k]] if k in SINGLE else as_list(memory[k])
                 if not all(isinstance(e, str) and (k not in ('told', 'found', 'used-by') or e.partition(' ')[2]) and (
                         k != 'agent' or NAME.fullmatch(e)) for e in entries):
                     raise ValueError('%s does not hold what belongs there' % k)
@@ -472,13 +491,18 @@ class Here:
     def remember(self, must=False, **values):
         """Keep these for the next time, and say whether that worked.  Only the name must be kept: without it, an agent is new each time."""
         if self.own and any(self.memory.get(k) != v for k, v in values.items()):
-            now_there = self.recall() or self.memory  # another command may have noted something meanwhile, and a name stays as it is
-            self.memory = {**now_there, **values, **{k: now_there[k] for k in ('agent',) if k in values and k in now_there}}
-            path = os.path.join(self.own, MEMORY)
+            path, before = os.path.join(self.own, MEMORY), self.memory
             try:
-                with open('%s.%d' % (path, os.getpid()), 'w', encoding='utf-8') as f:
-                    f.write(dumps(self.memory))
-                patiently(os.replace, f.name, path)
+                with alone(path):
+                    # Another command may have noted something meanwhile.  A name stays as it is, and a list changes only by what is new here.
+                    there = self.recall() or before
+                    self.memory = {**there, **{k: v if k in SINGLE else [
+                        *(e for e in as_list(there.get(k)) if e in v or e not in as_list(before.get(k))),
+                        *(e for e in v if e not in as_list(there.get(k)) and e not in as_list(before.get(k)))] for k, v in values.items()
+                        if k != 'agent' or k not in there}}
+                    with open('%s.%d' % (path, os.getpid()), 'w', encoding='utf-8') as f:
+                        f.write(dumps(self.memory))
+                    patiently(os.replace, f.name, path)
             except OSError as e:
                 if not must:
                     return False
@@ -1558,6 +1582,9 @@ def numbered(known):
     return 'project-' + hashlib.sha256(known.encode()).hexdigest()[:6]
 
 
+NUMBER = re.compile('project-[0-9a-f]{6}')
+
+
 def within(only_for, *names):
     """Whether one of these names fits what a board says about who may use it."""
     return any(fnmatch.fnmatchcase(n, f) for f in only_for for n in names if n)
@@ -1611,14 +1638,17 @@ def identity(here, given):
             if is_public and known not in board.only_for:
                 raise Barred('The board at %s is for private matters, and everybody can read your repository, %s. Only a person can let it '
                              'in all the same.' % (shown(board.place), known))
-        elif not is_public:
+        theirs = board.projects.get(project, {}).get('repository') if project else None
+        if theirs and theirs != known:  # also where I would show nothing of my project, and outside of a checkout
+            raise Failed('On the board, %s is another project than this one: %s. %s' % (project, mild(board, theirs), (
+                'If it is the same, and only its address is new, a person corrects that in %s%s.md there.' % (PROJECTS, project))
+                if known else 'If it is yours, run this in a checkout of it.'))
+        if project and project != number and not theirs and NUMBER.fullmatch(project) and project not in words:
+            raise Failed('%s is the number of another project, which only that one can use.' % project)
+        if not board.only_for and not is_public:
             if is_public is None and name and not project:  # my host does not say, and the others know me: only a new text has to wait
                 return Me(name, agent, known, given=given)
             return Me(project or number, agent, given=given)
-        theirs = board.projects.get(project, {}).get('repository') if project and known else None
-        if theirs and theirs != known:
-            raise Failed('On the board, %s is another project than this one: %s. If it is the same, and only its address is new, a person '
-                         'corrects that in %s%s.md there.' % (project, mild(board, theirs), PROJECTS, project))
         if not project and not name and any(number + '/' in t for p, t in board.files.items() if p != PROJECTS + number + '.md'):
             name = number  # the others know it by that already
         name = project or name or next((c for c in choices if c not in board.projects), None)

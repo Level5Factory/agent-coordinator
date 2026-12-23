@@ -1,4 +1,5 @@
 import json
+import pathlib
 import re
 import types
 
@@ -14,6 +15,31 @@ def test_two_commands_at_once_keep_what_the_other_noted(three, monkeypatch):
     two.remember(looked='today')
     now = c.Here(str(three.shop)).memory
     assert now['work'] == 'task-1' and now['looked'] == 'today' and now['agent']
+
+
+def test_two_commands_at_once_keep_both_new_boards(three, monkeypatch):
+    monkeypatch.setenv('HOME', three.env['HOME'])
+    here = str(three.shop)
+    c.Here(here).remember(agreed=['a', 'b'], public=['x'])
+    one, two = c.Here(here), c.Here(here)
+    assert one.memory['agreed'] == two.memory['agreed'] == ['a', 'b']
+    one.remember(agreed=['b', 'one'])
+    two.remember(agreed=['a', 'b', 'two'], public=['x', 'y'])
+    now = c.Here(here).memory
+    assert now['agreed'] == ['b', 'one', 'two'] and now['public'] == ['x', 'y']
+
+
+def test_one_command_waits_while_another_notes_something(three, monkeypatch):
+    monkeypatch.setenv('HOME', three.env['HOME'])
+    here, waits = c.Here(str(three.shop)), []
+    lock = pathlib.Path(here.own, c.MEMORY + '.lock')
+    monkeypatch.setattr(c.time, 'sleep', lambda s: waits.append(s) or len(waits) < 3 or lock.unlink(missing_ok=True))
+    lock.touch()
+    assert here.remember(work='task-1') and len(waits) == 3 and not lock.exists()
+    monkeypatch.setattr(c.time, 'sleep', waits.append)  # whoever made it was stopped, and never takes it away
+    lock.touch()
+    assert here.remember(work='task-2') and not lock.exists()
+    assert c.Here(str(three.shop)).memory['work'] == 'task-2'
 
 
 def test_two_first_commands_at_once_are_one_agent(three, monkeypatch):
@@ -66,6 +92,8 @@ def test_a_repository_that_gives_no_answer_is_named_and_asked_again(world):
     for args in (['inbox'], ['claim', 'Paint the door'], ['add', 'Paint the wall', '--goal', 'It is red']):
         said = world.run(shop, *args)
         assert 'other.git. If there is a board' in said and said.count('No answer from') == 1, args
+    said = world.run(shop, tool='guard_rails.py', code=1)
+    assert 'No answer from' in said and 'no breach' in said
     away.rename(world.shared / 'other.git')
     said = world.run(shop, 'inbox')
     assert 'No answer' not in said and 'other.git (branch' in said

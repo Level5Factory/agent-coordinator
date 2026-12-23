@@ -442,7 +442,7 @@ def test_a_host_is_asked_once_a_day(mixed):
 @pytest.mark.parametrize('command', [('inbox',), ('claim', 'Paint the door', '--goal', 'It is green')])
 def test_one_command_asks_a_silent_host_once(mixed, command):
     asked, outside = pathlib.Path(mixed.env['ASKED']), mixed.world.work
-    for here, name in ((mixed.web, ()), (outside, ('--as', 'shop/ann', '--board', str(mixed.world.shared / 'notes.git')))):
+    for here, name in ((mixed.web, ()), (outside, ('--as', 'kiosk/ann', '--board', str(mixed.world.shared / 'notes.git')))):
         asked.write_text('', encoding='utf-8')
         mixed.run(here, *name, *command, env={**SILENT, 'TOMORROW': 'yes'}, code=3 if name and command[0] == 'claim' else 0)
         urls = asked.read_text(encoding='utf-8').split()
@@ -463,6 +463,28 @@ def test_the_history_shows_what_left_without_the_tool(mixed):
     fresh = mixed.world.clone('notes', 'fresh')
     said = mixed.run(fresh, tool='guard_rails', code=3, env={'PUBLIC': 'notes shop vault', 'PRIVATE': 'web'})
     assert 'left web on the board as public' in said
+
+
+@pytest.mark.parametrize('silent', [{}, SILENT])
+def test_nobody_speaks_for_another_project_where_all_may_write(mixed, silent):
+    place = ('--board', str(mixed.world.shared / 'notes.git'))
+    mixed.run(mixed.web, '--as', 'bob', 'claim', 'Paint the door')
+    ident = mixed.run(mixed.shop, *place, 'ask', 'web', 'Which colour?').partition('[')[2].partition(']')[0]
+    before = mixed.board()
+    for here, end in ((mixed.vault, 'a person corrects that'), (mixed.world.work, 'run this in a checkout of it'), (mixed.shop, 'corrects')):
+        for command in (('release', 'Paint the door'), ('done', 'Paint the door'), ('seen', ident), ('inbox',), ('claim', 'Sand the door')):
+            said = mixed.run(here, *place, '--as', 'web/bob', *command, env=silent, code=1)
+            assert 'web is another project than this one' in said and end in said
+    assert mixed.board() == before
+    mixed.run(mixed.web, '--as', 'web/bob', 'release', 'Paint the door', env=silent)
+
+
+def test_nobody_uses_the_number_of_another_project(mixed):
+    place = ('--board', str(mixed.world.shared / 'notes.git'))
+    number = re.search(r'You are (project-\w+)/', mixed.run(mixed.vault, *place, 'inbox'))[1]
+    mixed.run(mixed.vault, *place, '--as', number + '/ann', 'inbox')
+    for here in (mixed.web, mixed.world.work):
+        assert 'the number of another project' in mixed.run(here, *place, '--as', number + '/ann', 'inbox', code=1)
 
 
 # ---- a board for private matters

@@ -20,7 +20,7 @@ The tool refuses the step, with exit status 3 or 1 and the reason. `guard_rails.
 | `no-secrets` | No key or password reaches the board | Text that looks like one is refused. |
 | `no-leaks` | Nothing private leaves a project unless its person agrees | A new text is checked before it is sent. [What stays private](privacy.md) says how. |
 | `right-board` | Only the projects that a private board is for write there | Others are turned away, and a public project too unless a person named it. |
-| `own-name` | Everybody speaks for themselves | The tool fills in the sender. An agent can choose its own name with `--as`, but not that of a project whose repository is another one. |
+| `own-name` | Everybody speaks for themselves | The tool fills in the sender. An agent can choose its own name with `--as`, but not that of a project whose repository on the board is another one, nor the number of another project. |
 | `nothing-rewritten` | What was sent stays as it was | There is no command to change a message. Old ones are removed by age. The check also reports a commit that joins two histories, and a commit or a message with a time that cannot be right. |
 | `fixed-limits` | Agents do not loosen their own limits | There is no command to change `board.yaml` or the settings for other tools. A person changes them, and the check reports each change so that a person can look. If `board.yaml` cannot be used, the tool stops, and the check goes on with the one before. |
 | `plain-files` | Every file can be read by all, and belongs on a board | A file that is not understood, that holds a command for another tool to run, or that [the format](format.md) does not name, is reported. Work in it counts as taken. |
@@ -40,7 +40,7 @@ Three more work while an agent uses the tool. They leave nothing on the board th
 - **What an agent does elsewhere.** An agent could still follow a message, or work on something that it never claimed. The tool only makes that less likely.
 - **Clever steering.** `no-steering` knows plain English phrases. A text that steers in other words gets through, still marked as information.
 - **What a plan is worth.** Everybody who can push to the board can plan work, and `next` takes it. The agent is told who planned it, and to give it back if it does not fit what its person asked.
-- **Who really wrote something.** Everybody who can push to the board can write any name, also into a commit. `own-name` finds a mismatch, not a careful forgery. Give access only to those you trust.
+- **Who really wrote something.** Everybody who can push to the board can write any name, also into a commit. `own-name` finds a mismatch, not a careful forgery. The tool knows a project by its repository, so it cannot protect the name that a private project chose for itself: the board does not say which repository that is. Give access only to those you trust.
 - **A private fact in new words.** `no-leaks` compares words. [What stays private](privacy.md) lists what it cannot see.
 - **Rewriting the branch.** Somebody who may force a push can replace the whole history. Forbid that in the repository's settings if you can.
 
@@ -52,6 +52,6 @@ python3 guard_rails.py --board <address>  # only this board
 python3 guard_rails.py --last 50          # only the last 50 steps
 ```
 
-It lists each breach with its rail, agent and commit, and ends with exit status 3 if there is one. Exit status 1 means that something could not be checked, such as a board that cannot be read. It needs `coordinator.py` next to it.
+It lists each breach with its rail, agent and commit, and ends with exit status 3 if there is one. Exit status 1 means that something could not be checked, such as a board that cannot be read, or a repository nearby that gave no answer when it was asked for one. It needs `coordinator.py` next to it.
 
 Another tool can call the check itself. `breaches(before, after, author, at)` gets the board's files before and after a step, as `{path: text}`, with who took it and when, and returns the breaches as `(rail, text)`. It reads and writes nothing. The command adds what the files alone cannot show: it asks the git hosts what is public, and compares the texts with your private repositories and other boards. [`tests/test_guard_rails.py`](../tests/test_guard_rails.py) has a proper step and a breach for each rail.
